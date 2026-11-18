@@ -118,6 +118,18 @@ public sealed class GitHubRemoteClientTests
         Assert.DoesNotContain("private-response-secret", error.Message, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task NetworkFailureIsClassifiedAsOfflineWithoutLeakingTransportDetails()
+    {
+        using var rsa = RSA.Create(2048);
+        var clock = new TestClock(DateTimeOffset.UtcNow);
+        var handler = new RecordingHandler(clock) { NetworkUnavailable = true };
+        var client = new GitHubRemoteClientFactory(clock, new HandlerFactory(handler)).Create(1234, 5678, rsa.ExportRSAPrivateKeyPem());
+        var error = await Assert.ThrowsAsync<GitHubRemoteException>(() => client.GetInstallationRepositoriesAsync(CancellationToken.None));
+        Assert.Equal(GitHubConnectionState.Offline, error.State);
+        Assert.DoesNotContain("proxy", error.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
     private static byte[] DecodeBase64Url(string value) => Convert.FromBase64String(value.Replace('-', '+').Replace('_', '/') + new string('=', (4 - value.Length % 4) % 4));
 
     private sealed class TestClock(DateTimeOffset now) : TimeProvider
@@ -138,11 +150,13 @@ public sealed class GitHubRemoteClientTests
         public bool RejectToken { get; init; }
         public bool RateLimitNextRepositoryRequest { get; set; }
         public bool DenyRepositoryAccess { get; init; }
+        public bool NetworkUnavailable { get; init; }
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             var path = request.RequestUri!.PathAndQuery;
             Requests.Add(new RecordedRequest(request.Method, path, request.Headers.Authorization?.Parameter));
+            if (NetworkUnavailable) throw new HttpRequestException("simulated proxy endpoint must not be exposed");
             if (path.Contains("/access_tokens", StringComparison.Ordinal)) return Task.FromResult(RejectToken ? Json(HttpStatusCode.Unauthorized, "private-response-secret") : Json(HttpStatusCode.Created, $"{{\"token\":\"ghs_simulated\",\"expires_at\":\"{clock.GetUtcNow().AddMinutes(10):O}\"}}"));
             if (path.StartsWith("/installation/repositories", StringComparison.Ordinal))
             {

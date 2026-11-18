@@ -104,7 +104,7 @@ internal sealed class GitHubRemoteClient(HttpClient http, long appId, long insta
         for (var page = 0; next is not null && page < 20; page++)
         {
             using var response = await SendWithRetryAsync(new HttpRequestMessage(HttpMethod.Get, ValidateApiUrl(next)), cancellationToken);
-            var payload = await response.Content.ReadAsByteArrayAsync(cancellationToken);
+            var payload = await ReadResponseBodyAsync(response, cancellationToken);
             if (!response.IsSuccessStatusCode) throw ToRemoteException(response.StatusCode, response.Headers, payload);
             using var document = JsonDocument.Parse(payload);
             documents.Add(document.RootElement.Clone());
@@ -126,7 +126,7 @@ internal sealed class GitHubRemoteClient(HttpClient http, long appId, long insta
             outgoing.Headers.UserAgent.ParseAdd("DeveloperControlCenter/1.0");
             outgoing.Headers.Accept.ParseAdd("application/vnd.github+json");
             outgoing.Headers.Add("X-GitHub-Api-Version", "2022-11-28");
-            var response = await http.SendAsync(outgoing, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+            var response = await SendHttpAsync(outgoing, cancellationToken);
             if (response.StatusCode is not (HttpStatusCode.TooManyRequests or HttpStatusCode.Forbidden) || attempt == 2)
             {
                 if ((int)response.StatusCode is >= 300 and < 400) { response.Dispose(); throw new GitHubRemoteException(GitHubConnectionState.Error, "GitHub respondió con una redirección y fue bloqueada."); }
@@ -153,8 +153,8 @@ internal sealed class GitHubRemoteClient(HttpClient http, long appId, long insta
         using var request = new HttpRequestMessage(HttpMethod.Post, $"{ApiOrigin}/app/installations/{installationId}/access_tokens");
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", jwt);
         request.Headers.UserAgent.ParseAdd("DeveloperControlCenter/1.0"); request.Headers.Accept.ParseAdd("application/vnd.github+json"); request.Headers.Add("X-GitHub-Api-Version", "2022-11-28");
-        using var response = await http.SendAsync(request, cancellationToken);
-        var body = await response.Content.ReadAsByteArrayAsync(cancellationToken);
+        using var response = await SendHttpAsync(request, cancellationToken);
+        var body = await ReadResponseBodyAsync(response, cancellationToken);
         if (!response.IsSuccessStatusCode) throw ToRemoteException(response.StatusCode, response.Headers, body);
         using var json = JsonDocument.Parse(body);
         var value = json.RootElement.GetProperty("token").GetString() ?? throw new GitHubRemoteException(GitHubConnectionState.Error, "GitHub no devolvió token de instalación.");
@@ -206,5 +206,19 @@ internal sealed class GitHubRemoteClient(HttpClient http, long appId, long insta
         reset = default;
         if (!headers.TryGetValues("X-RateLimit-Reset", out var values) || !long.TryParse(values.FirstOrDefault(), NumberStyles.None, CultureInfo.InvariantCulture, out var timestamp)) return false;
         try { reset = DateTimeOffset.FromUnixTimeSeconds(timestamp); return true; } catch (ArgumentOutOfRangeException) { return false; }
+    }
+
+    private async Task<HttpResponseMessage> SendHttpAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        try { return await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken); }
+        catch (HttpRequestException ex) { throw new GitHubRemoteException(GitHubConnectionState.Offline, "No se pudo establecer conexión con GitHub.", innerException: ex); }
+        catch (TaskCanceledException ex) when (!cancellationToken.IsCancellationRequested) { throw new GitHubRemoteException(GitHubConnectionState.Offline, "La solicitud a GitHub excedió el tiempo permitido.", innerException: ex); }
+    }
+
+    private static async Task<byte[]> ReadResponseBodyAsync(HttpResponseMessage response, CancellationToken cancellationToken)
+    {
+        try { return await response.Content.ReadAsByteArrayAsync(cancellationToken); }
+        catch (HttpRequestException ex) { throw new GitHubRemoteException(GitHubConnectionState.Offline, "Se interrumpió la respuesta de GitHub.", innerException: ex); }
+        catch (IOException ex) { throw new GitHubRemoteException(GitHubConnectionState.Offline, "Se interrumpió la respuesta de GitHub.", innerException: ex); }
     }
 }

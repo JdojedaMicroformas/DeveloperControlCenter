@@ -16,6 +16,8 @@ Los módulos de producto se organizan bajo `src/frontend/src/features`; componen
 
 El catálogo de INC-01 mantiene proyectos y repositorios en entidades independientes. Las raíces de escaneo son explícitas y el descubrimiento está acotado; consulta [inventario local](inventory.md) para algoritmo, endpoints y controles de seguridad.
 
+La memoria de trabajo INC-02 guarda sesiones asociadas a proyectos y múltiples repositorios. Los checkpoints son agregados ordenados por sesión y cada corrección agrega una revisión inmutable con formato explícito y datos de decisiones, pendientes y evidencia. La exportación de contexto se genera desde SQLite y no lee los archivos referenciados. Consulta [ADR 0003](../decisions/0003-work-memory.md).
+
 ## Seguridad local
 
 Los secretos van en configuración local no versionada o en el almacén de secretos de .NET. No se agregan integraciones externas en INC-00.

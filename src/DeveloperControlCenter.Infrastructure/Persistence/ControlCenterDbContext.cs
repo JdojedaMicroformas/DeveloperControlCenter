@@ -9,6 +9,13 @@ public sealed class ControlCenterDbContext(DbContextOptions<ControlCenterDbConte
     public DbSet<Repository> Repositories => Set<Repository>();
     public DbSet<RepositoryTechnology> RepositoryTechnologies => Set<RepositoryTechnology>();
     public DbSet<ScanRoot> ScanRoots => Set<ScanRoot>();
+    public DbSet<WorkSession> WorkSessions => Set<WorkSession>();
+    public DbSet<WorkSessionRepository> WorkSessionRepositories => Set<WorkSessionRepository>();
+    public DbSet<Checkpoint> Checkpoints => Set<Checkpoint>();
+    public DbSet<CheckpointRevision> CheckpointRevisions => Set<CheckpointRevision>();
+    public DbSet<WorkDecision> WorkDecisions => Set<WorkDecision>();
+    public DbSet<WorkPendingItem> WorkPendingItems => Set<WorkPendingItem>();
+    public DbSet<WorkEvidence> WorkEvidence => Set<WorkEvidence>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -49,6 +56,59 @@ public sealed class ControlCenterDbContext(DbContextOptions<ControlCenterDbConte
             entity.Property(root => root.LastError).HasMaxLength(4000);
             entity.Property(root => root.MaxDirectories).HasDefaultValue(5000);
             entity.HasIndex(root => root.Path).IsUnique();
+        });
+
+        modelBuilder.Entity<WorkSession>(entity =>
+        {
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.Title).HasMaxLength(160).IsRequired();
+            entity.Property(x => x.ProjectNameSnapshot).HasMaxLength(160).IsRequired();
+            entity.Property(x => x.CreationKey).HasMaxLength(100).IsRequired();
+            entity.Property(x => x.CreationPayloadHash).HasMaxLength(64).IsRequired();
+            entity.HasIndex(x => x.CreationKey).IsUnique();
+            entity.HasOne(x => x.Project).WithMany().HasForeignKey(x => x.ProjectId).OnDelete(DeleteBehavior.SetNull);
+            entity.HasIndex(x => new { x.ProjectId, x.StartedAtUtc });
+            entity.HasIndex(x => new { x.Status, x.UpdatedAtUtc });
+        });
+        modelBuilder.Entity<WorkSessionRepository>(entity =>
+        {
+            entity.HasKey(x => new { x.WorkSessionId, x.RepositoryId });
+            entity.HasOne(x => x.WorkSession).WithMany(x => x.Repositories).HasForeignKey(x => x.WorkSessionId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne(x => x.Repository).WithMany().HasForeignKey(x => x.RepositoryId).OnDelete(DeleteBehavior.Restrict);
+        });
+        modelBuilder.Entity<Checkpoint>(entity =>
+        {
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.IdempotencyKey).HasMaxLength(100).IsRequired();
+            entity.HasIndex(x => new { x.WorkSessionId, x.Sequence }).IsUnique();
+            entity.HasIndex(x => new { x.WorkSessionId, x.IdempotencyKey }).IsUnique();
+            entity.HasOne(x => x.WorkSession).WithMany(x => x.Checkpoints).HasForeignKey(x => x.WorkSessionId).OnDelete(DeleteBehavior.Cascade);
+        });
+        modelBuilder.Entity<CheckpointRevision>(entity =>
+        {
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.Title).HasMaxLength(160).IsRequired();
+            entity.Property(x => x.Summary).HasMaxLength(4000).IsRequired();
+            entity.Property(x => x.ContentMarkdown).HasMaxLength(65536).IsRequired();
+            entity.Property(x => x.PayloadHash).HasMaxLength(64).IsRequired();
+            entity.HasIndex(x => new { x.CheckpointId, x.Revision }).IsUnique();
+            entity.HasOne(x => x.Checkpoint).WithMany(x => x.Revisions).HasForeignKey(x => x.CheckpointId).OnDelete(DeleteBehavior.Cascade);
+        });
+        modelBuilder.Entity<WorkDecision>(entity =>
+        {
+            entity.HasKey(x => x.Id); entity.Property(x => x.Title).HasMaxLength(160); entity.Property(x => x.Description).HasMaxLength(2000); entity.Property(x => x.Rationale).HasMaxLength(2000);
+            entity.HasOne(x => x.CheckpointRevision).WithMany(x => x.Decisions).HasForeignKey(x => x.CheckpointRevisionId).OnDelete(DeleteBehavior.Cascade);
+        });
+        modelBuilder.Entity<WorkPendingItem>(entity =>
+        {
+            entity.HasKey(x => x.Id); entity.Property(x => x.Title).HasMaxLength(160); entity.Property(x => x.Description).HasMaxLength(2000);
+            entity.HasOne(x => x.CheckpointRevision).WithMany(x => x.PendingItems).HasForeignKey(x => x.CheckpointRevisionId).OnDelete(DeleteBehavior.Cascade);
+        });
+        modelBuilder.Entity<WorkEvidence>(entity =>
+        {
+            entity.HasKey(x => x.Id); entity.Property(x => x.Label).HasMaxLength(200); entity.Property(x => x.RelativePath).HasMaxLength(1024); entity.Property(x => x.Value).HasMaxLength(2048);
+            entity.HasOne(x => x.CheckpointRevision).WithMany(x => x.Evidence).HasForeignKey(x => x.CheckpointRevisionId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne<Repository>().WithMany().HasForeignKey(x => x.RepositoryId).OnDelete(DeleteBehavior.Restrict);
         });
     }
 }

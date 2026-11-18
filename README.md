@@ -58,3 +58,17 @@ El escaneo solo lee metadatos locales mediante comandos Git de lectura: remoto, 
 La API ofrece `GET/POST/PUT/DELETE /api/projects`, `GET/POST/PUT/DELETE /api/scan-roots`, `POST /api/scan-roots/{id}/scans`, `GET/DELETE /api/scans/{id}` y `GET /api/repositories` con filtros `search`, `projectId`, `technology` y `status`. Los trabajos en progreso viven en memoria y se cancelan por HTTP; los proyectos y el inventario se recuperan desde SQLite al reiniciar.
 
 La apertura de carpetas solo acepta el ID de un repositorio catalogado bajo una raíz aún accesible; la API no acepta rutas libres para abrir.
+
+## Memoria de trabajo Codex (INC-02)
+
+En **Codex sessions**, inicia una sesión para un proyecto y selecciona uno o varios de sus repositorios inventariados. Guarda avances como checkpoints versionados, registra decisiones y pendientes, y usa **Copy Codex context** para copiar un resumen Markdown al portapapeles. Las sesiones pueden cerrarse, abandonarse y retomarse. Al reiniciar la API, el historial se recupera desde SQLite.
+
+La API ofrece `GET/POST /api/work-sessions`, `GET /api/work-sessions/{id}`, transiciones `POST .../{id}/close|abandon|resume`, creación de checkpoints `POST .../{id}/checkpoints`, correcciones `POST .../{id}/checkpoints/{checkpointId}/revisions`, último checkpoint `GET .../{id}/checkpoints/latest` y contexto `GET .../{id}/context.md`. El listado acepta `projectId`, `repositoryId`, `fromUtc`, `toUtc`, `status` y `search`.
+
+El formato de checkpoint comienza con `formatVersion: 1`, título, resumen, Markdown y arreglos `decisions`, `pendingItems` y `evidence`. Se limita Markdown a 64 KiB UTF-8; las claves de idempotencia evitan duplicados. Las correcciones agregan revisiones inmutables protegidas también por triggers SQLite. Se rechazan secretos reconocibles, HTML activo y enlaces con esquemas peligrosos; el frontend presenta el contenido como texto. La evidencia de archivo debe indicar un repositorio asociado y una ruta relativa sin segmentos `..`; la aplicación no abre ni lee la ruta. Los datos persistidos no contienen comandos ejecutables.
+
+Para ejecutar los tests de memoria de trabajo:
+
+```powershell
+dotnet test DeveloperControlCenter.sln -m:1
+```

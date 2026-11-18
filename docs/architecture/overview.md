@@ -1,0 +1,19 @@
+# Arquitectura inicial
+
+Developer Control Center comienza como un monolito modular local. La API ASP.NET Core es el límite HTTP y el frontend React/Vite es el cliente de desarrollo local. SQLite almacena el estado de la aplicación mediante EF Core.
+
+## Dependencias
+
+`Domain` no depende de otros proyectos. `Application` depende de `Domain`. `Infrastructure` implementa persistencia y depende de `Application` y `Domain`. `Api` compone las capas y depende de `Application` e `Infrastructure`. Las pruebas unitarias y de integración comprueban lógica y contratos externos.
+
+## Persistencia y ejecución
+
+EF Core gestiona el esquema con migraciones versionadas. La cadena SQLite por defecto apunta a `developer-control-center.db` en el directorio de trabajo local; el archivo se excluye de Git. La API está pensada para ejecutarse como proceso local, sin IIS ni servicios de Windows.
+
+## Frontend
+
+Los módulos de producto se organizan bajo `src/frontend/src/features`; componentes compartidos y configuración viven en carpetas separadas. Vite sirve el frontend durante el desarrollo.
+
+## Seguridad local
+
+Los secretos van en configuración local no versionada o en el almacén de secretos de .NET. No se agregan integraciones externas en INC-00.

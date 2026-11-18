@@ -79,12 +79,12 @@ export function InventoryPage() {
 
       {error && <div className="inventory-alert" role="alert">{error}<button aria-label="Dismiss" onClick={() => setError('')}>×</button></div>}
 
-      {showProjectForm && <form className="inline-form project-form" onSubmit={addProject}><label>Project name<input autoFocus required maxLength={160} value={projectName} onChange={event => setProjectName(event.target.value)} placeholder="Payments portal" /></label><button className="primary-button" disabled={busy}>Create project</button><button type="button" className="text-button" onClick={() => setShowProjectForm(false)}>Cancel</button></form>}
+      {showProjectForm && <form className="inline-form project-form" onSubmit={addProject}><label>Project name<input autoFocus required maxLength={160} value={projectName} onChange={event => setProjectName(event.target.value)} placeholder="Payments portal" /></label><button type="submit" className="primary-button" disabled={busy}>Create project</button><button type="button" className="text-button" onClick={() => setShowProjectForm(false)}>Cancel</button></form>}
 
       {showRootForm && <form className="root-form" onSubmit={addRoot}>
         <div className="form-title"><div><p className="eyebrow">SCAN CONFIGURATION</p><h2>Add an authorized folder</h2></div><button type="button" className="icon-button" aria-label="Close form" onClick={() => setShowRootForm(false)}>×</button></div>
         <label>Absolute folder path<input autoFocus required value={rootPath} onChange={event => setRootPath(event.target.value)} placeholder="C:\Development\Projects" /></label>
-        <div className="root-form-options"><label>Maximum depth<input type="number" min={1} max={20} value={maxDepth} onChange={event => setMaxDepth(Number(event.target.value))} /></label><label>Maximum folders<input type="number" min={1} max={50000} value={maxDirectories} onChange={event => setMaxDirectories(Number(event.target.value))} /></label><label className="check-label"><input type="checkbox" checked={followLinks} onChange={event => setFollowLinks(event.target.checked)} /> Follow links inside this root</label><button className="primary-button" disabled={busy}>Save and scan</button></div>
+        <div className="root-form-options"><label>Maximum depth<input type="number" min={1} max={20} value={maxDepth} onChange={event => setMaxDepth(parseBoundedInteger(event.target.value, 6, 1, 20))} /></label><label>Maximum folders<input type="number" min={1} max={50000} value={maxDirectories} onChange={event => setMaxDirectories(parseBoundedInteger(event.target.value, 5000, 1, 50000))} /></label><label className="check-label"><input type="checkbox" checked={followLinks} onChange={event => setFollowLinks(event.target.checked)} /> Follow links inside this root</label><button type="submit" className="primary-button" disabled={busy}>Save and scan</button></div>
         <p className="form-note">Links and junctions are skipped by default. Enabling this follows only targets inside the authorized root.</p>
       </form>}
 
@@ -119,3 +119,7 @@ export function InventoryPage() {
 }
 
 function errorMessage(error: unknown) { return error instanceof Error ? error.message : 'An unexpected error occurred.' }
+function parseBoundedInteger(value: string, fallback: number, minimum: number, maximum: number) {
+  const parsed = Number.parseInt(value, 10)
+  return Number.isFinite(parsed) ? Math.min(maximum, Math.max(minimum, parsed)) : fallback
+}

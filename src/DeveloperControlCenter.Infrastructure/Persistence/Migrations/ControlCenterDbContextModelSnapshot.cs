@@ -17,6 +17,80 @@ namespace DeveloperControlCenter.Infrastructure.Persistence.Migrations
 #pragma warning disable 612, 618
             modelBuilder.HasAnnotation("ProductVersion", "10.0.13");
 
+            modelBuilder.Entity("DeveloperControlCenter.Domain.Checkpoint", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("IdempotencyKey")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Sequence")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<Guid>("WorkSessionId")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("WorkSessionId", "IdempotencyKey")
+                        .IsUnique();
+
+                    b.HasIndex("WorkSessionId", "Sequence")
+                        .IsUnique();
+
+                    b.ToTable("Checkpoints");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.CheckpointRevision", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("CheckpointId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ContentMarkdown")
+                        .IsRequired()
+                        .HasMaxLength(65536)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("FormatVersion")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("PayloadHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Revision")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Summary")
+                        .IsRequired()
+                        .HasMaxLength(4000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CheckpointId", "Revision")
+                        .IsUnique();
+
+                    b.ToTable("CheckpointRevisions");
+                });
+
             modelBuilder.Entity("DeveloperControlCenter.Domain.Project", b =>
                 {
                     b.Property<Guid>("Id")
@@ -160,6 +234,195 @@ namespace DeveloperControlCenter.Infrastructure.Persistence.Migrations
                     b.ToTable("ScanRoots");
                 });
 
+            modelBuilder.Entity("DeveloperControlCenter.Domain.WorkDecision", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("CheckpointRevisionId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Description")
+                        .IsRequired()
+                        .HasMaxLength(2000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Rationale")
+                        .HasMaxLength(2000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CheckpointRevisionId");
+
+                    b.ToTable("WorkDecisions");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.WorkEvidence", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("CheckpointRevisionId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Kind")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Label")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("RelativePath")
+                        .HasMaxLength(1024)
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid?>("RepositoryId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Value")
+                        .HasMaxLength(2048)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CheckpointRevisionId");
+
+                    b.HasIndex("RepositoryId");
+
+                    b.ToTable("WorkEvidence");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.WorkPendingItem", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("CheckpointRevisionId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Description")
+                        .IsRequired()
+                        .HasMaxLength(2000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Priority")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CheckpointRevisionId");
+
+                    b.ToTable("WorkPendingItems");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.WorkSession", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("CreationKey")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("CreationPayloadHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset?>("EndedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid?>("ProjectId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ProjectNameSnapshot")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("StartedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("UpdatedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CreationKey")
+                        .IsUnique();
+
+                    b.HasIndex("ProjectId", "StartedAtUtc");
+
+                    b.HasIndex("Status", "UpdatedAtUtc");
+
+                    b.ToTable("WorkSessions");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.WorkSessionRepository", b =>
+                {
+                    b.Property<Guid>("WorkSessionId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("RepositoryId")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("WorkSessionId", "RepositoryId");
+
+                    b.HasIndex("RepositoryId");
+
+                    b.ToTable("WorkSessionRepositories");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.Checkpoint", b =>
+                {
+                    b.HasOne("DeveloperControlCenter.Domain.WorkSession", "WorkSession")
+                        .WithMany("Checkpoints")
+                        .HasForeignKey("WorkSessionId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("WorkSession");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.CheckpointRevision", b =>
+                {
+                    b.HasOne("DeveloperControlCenter.Domain.Checkpoint", "Checkpoint")
+                        .WithMany("Revisions")
+                        .HasForeignKey("CheckpointId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Checkpoint");
+                });
+
             modelBuilder.Entity("DeveloperControlCenter.Domain.Repository", b =>
                 {
                     b.HasOne("DeveloperControlCenter.Domain.Project", "Project")
@@ -181,6 +444,87 @@ namespace DeveloperControlCenter.Infrastructure.Persistence.Migrations
                     b.Navigation("Repository");
                 });
 
+            modelBuilder.Entity("DeveloperControlCenter.Domain.WorkDecision", b =>
+                {
+                    b.HasOne("DeveloperControlCenter.Domain.CheckpointRevision", "CheckpointRevision")
+                        .WithMany("Decisions")
+                        .HasForeignKey("CheckpointRevisionId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("CheckpointRevision");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.WorkEvidence", b =>
+                {
+                    b.HasOne("DeveloperControlCenter.Domain.CheckpointRevision", "CheckpointRevision")
+                        .WithMany("Evidence")
+                        .HasForeignKey("CheckpointRevisionId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("DeveloperControlCenter.Domain.Repository", null)
+                        .WithMany()
+                        .HasForeignKey("RepositoryId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("CheckpointRevision");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.WorkPendingItem", b =>
+                {
+                    b.HasOne("DeveloperControlCenter.Domain.CheckpointRevision", "CheckpointRevision")
+                        .WithMany("PendingItems")
+                        .HasForeignKey("CheckpointRevisionId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("CheckpointRevision");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.WorkSession", b =>
+                {
+                    b.HasOne("DeveloperControlCenter.Domain.Project", "Project")
+                        .WithMany()
+                        .HasForeignKey("ProjectId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.Navigation("Project");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.WorkSessionRepository", b =>
+                {
+                    b.HasOne("DeveloperControlCenter.Domain.Repository", "Repository")
+                        .WithMany()
+                        .HasForeignKey("RepositoryId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("DeveloperControlCenter.Domain.WorkSession", "WorkSession")
+                        .WithMany("Repositories")
+                        .HasForeignKey("WorkSessionId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Repository");
+
+                    b.Navigation("WorkSession");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.Checkpoint", b =>
+                {
+                    b.Navigation("Revisions");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.CheckpointRevision", b =>
+                {
+                    b.Navigation("Decisions");
+
+                    b.Navigation("Evidence");
+
+                    b.Navigation("PendingItems");
+                });
+
             modelBuilder.Entity("DeveloperControlCenter.Domain.Project", b =>
                 {
                     b.Navigation("Repositories");
@@ -189,6 +533,13 @@ namespace DeveloperControlCenter.Infrastructure.Persistence.Migrations
             modelBuilder.Entity("DeveloperControlCenter.Domain.Repository", b =>
                 {
                     b.Navigation("Technologies");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.WorkSession", b =>
+                {
+                    b.Navigation("Checkpoints");
+
+                    b.Navigation("Repositories");
                 });
 #pragma warning restore 612, 618
         }

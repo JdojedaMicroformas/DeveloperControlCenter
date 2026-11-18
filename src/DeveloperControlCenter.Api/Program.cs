@@ -28,6 +28,7 @@ app.MapGet("/health", () => Results.Ok(new { status = "Healthy" }))
     .WithTags("Health");
 
 app.MapInventoryEndpoints();
+app.MapWorkSessionEndpoints();
 
 app.Run();
 

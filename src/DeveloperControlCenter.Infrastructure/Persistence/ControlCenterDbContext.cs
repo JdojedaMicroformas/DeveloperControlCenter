@@ -16,6 +16,13 @@ public sealed class ControlCenterDbContext(DbContextOptions<ControlCenterDbConte
     public DbSet<WorkDecision> WorkDecisions => Set<WorkDecision>();
     public DbSet<WorkPendingItem> WorkPendingItems => Set<WorkPendingItem>();
     public DbSet<WorkEvidence> WorkEvidence => Set<WorkEvidence>();
+    public DbSet<JiraInstance> JiraInstances => Set<JiraInstance>();
+    public DbSet<JiraProject> JiraProjects => Set<JiraProject>();
+    public DbSet<JiraIssue> JiraIssues => Set<JiraIssue>();
+    public DbSet<ProjectJiraProject> ProjectJiraProjects => Set<ProjectJiraProject>();
+    public DbSet<ProjectJiraIssue> ProjectJiraIssues => Set<ProjectJiraIssue>();
+    public DbSet<RepositoryJiraIssue> RepositoryJiraIssues => Set<RepositoryJiraIssue>();
+    public DbSet<WorkSessionJiraIssue> WorkSessionJiraIssues => Set<WorkSessionJiraIssue>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -109,6 +116,71 @@ public sealed class ControlCenterDbContext(DbContextOptions<ControlCenterDbConte
             entity.HasKey(x => x.Id); entity.Property(x => x.Label).HasMaxLength(200); entity.Property(x => x.RelativePath).HasMaxLength(1024); entity.Property(x => x.Value).HasMaxLength(2048);
             entity.HasOne(x => x.CheckpointRevision).WithMany(x => x.Evidence).HasForeignKey(x => x.CheckpointRevisionId).OnDelete(DeleteBehavior.Cascade);
             entity.HasOne<Repository>().WithMany().HasForeignKey(x => x.RepositoryId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<JiraInstance>(entity =>
+        {
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.Name).HasMaxLength(120).IsRequired();
+            entity.Property(x => x.SiteUrl).HasMaxLength(512).IsRequired();
+            entity.Property(x => x.CloudId).HasMaxLength(80);
+            entity.Property(x => x.AccountEmail).HasMaxLength(320);
+            entity.Property(x => x.JiraAccountId).HasMaxLength(128);
+            entity.Property(x => x.JiraDisplayName).HasMaxLength(200);
+            entity.Property(x => x.LastError).HasMaxLength(1000);
+            entity.HasIndex(x => new { x.SiteUrl, x.AuthenticationMode, x.CloudId }).IsUnique();
+        });
+        modelBuilder.Entity<JiraProject>(entity =>
+        {
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.ExternalProjectId).HasMaxLength(80).IsRequired();
+            entity.Property(x => x.ProjectKey).HasMaxLength(80).UseCollation("NOCASE").IsRequired();
+            entity.Property(x => x.Name).HasMaxLength(200).IsRequired();
+            entity.HasIndex(x => new { x.JiraInstanceId, x.ExternalProjectId }).IsUnique();
+            entity.HasOne(x => x.JiraInstance).WithMany(x => x.Projects).HasForeignKey(x => x.JiraInstanceId).OnDelete(DeleteBehavior.Cascade);
+        });
+        modelBuilder.Entity<JiraIssue>(entity =>
+        {
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.ExternalIssueId).HasMaxLength(80).IsRequired();
+            entity.Property(x => x.IssueKey).HasMaxLength(80).UseCollation("NOCASE").IsRequired();
+            entity.Property(x => x.Summary).HasMaxLength(1000).IsRequired();
+            entity.Property(x => x.DescriptionText).HasMaxLength(16000);
+            entity.Property(x => x.StatusName).HasMaxLength(200);
+            entity.Property(x => x.IssueTypeName).HasMaxLength(200);
+            entity.Property(x => x.AssigneeAccountId).HasMaxLength(128);
+            entity.Property(x => x.AssigneeDisplayName).HasMaxLength(200);
+            entity.Property(x => x.ReporterAccountId).HasMaxLength(128);
+            entity.Property(x => x.ReporterDisplayName).HasMaxLength(200);
+            entity.HasIndex(x => new { x.JiraInstanceId, x.ExternalIssueId }).IsUnique();
+            entity.HasIndex(x => new { x.JiraInstanceId, x.IssueKey });
+            entity.HasIndex(x => x.JiraProjectId);
+            entity.HasOne(x => x.JiraInstance).WithMany(x => x.Issues).HasForeignKey(x => x.JiraInstanceId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne(x => x.JiraProject).WithMany().HasForeignKey(x => x.JiraProjectId).OnDelete(DeleteBehavior.SetNull);
+        });
+        modelBuilder.Entity<ProjectJiraProject>(entity =>
+        {
+            entity.HasKey(x => new { x.ProjectId, x.JiraProjectId });
+            entity.HasOne(x => x.Project).WithMany().HasForeignKey(x => x.ProjectId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne(x => x.JiraProject).WithMany(x => x.LocalProjectLinks).HasForeignKey(x => x.JiraProjectId).OnDelete(DeleteBehavior.Cascade);
+        });
+        modelBuilder.Entity<ProjectJiraIssue>(entity =>
+        {
+            entity.HasKey(x => new { x.ProjectId, x.JiraIssueId });
+            entity.HasOne(x => x.Project).WithMany().HasForeignKey(x => x.ProjectId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne(x => x.JiraIssue).WithMany(x => x.ProjectLinks).HasForeignKey(x => x.JiraIssueId).OnDelete(DeleteBehavior.Cascade);
+        });
+        modelBuilder.Entity<RepositoryJiraIssue>(entity =>
+        {
+            entity.HasKey(x => new { x.RepositoryId, x.JiraIssueId });
+            entity.HasOne(x => x.Repository).WithMany().HasForeignKey(x => x.RepositoryId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne(x => x.JiraIssue).WithMany(x => x.RepositoryLinks).HasForeignKey(x => x.JiraIssueId).OnDelete(DeleteBehavior.Cascade);
+        });
+        modelBuilder.Entity<WorkSessionJiraIssue>(entity =>
+        {
+            entity.HasKey(x => new { x.WorkSessionId, x.JiraIssueId });
+            entity.HasOne(x => x.WorkSession).WithMany().HasForeignKey(x => x.WorkSessionId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne(x => x.JiraIssue).WithMany(x => x.WorkSessionLinks).HasForeignKey(x => x.JiraIssueId).OnDelete(DeleteBehavior.Cascade);
         });
     }
 }

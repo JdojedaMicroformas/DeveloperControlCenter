@@ -1,0 +1,13 @@
+# ADR 0004: Integración Jira Cloud de solo lectura
+
+- Estado: Aceptada
+- Contexto: INC-03 necesita recuperar las tareas asignadas/reportadas al usuario y asociar tareas seleccionadas a entidades locales, sin replicar identidad de proyectos/repositorios ni permitir escrituras remotas.
+- Decisión: representar la conexión en `JiraInstance`, proyectos remotos en `JiraProject` y tareas en `JiraIssue`; la identidad de tarea es `(JiraInstanceId, ExternalIssueId)`. Asociaciones explícitas se guardan en `ProjectJiraProject`, `ProjectJiraIssue`, `RepositoryJiraIssue` y `WorkSessionJiraIssue`.
+- API remota: usar Jira REST API v3 `myself`, `search/jql`, `issue/{issueIdOrKey}` y `project/search`. La búsqueda JQL es POST de lectura y pagina con `nextPageToken`; project search usa `startAt`/`maxResults`. No se usa el endpoint heredado `/search`.
+- Autenticación: token personal con Basic Auth al sitio Atlassian; token scoped de usuario por gateway Atlassian con Basic; service account scoped por gateway con Bearer. El sitio se limita a HTTPS `*.atlassian.net`, el gateway se configura internamente como `api.atlassian.com` y no se siguen redirecciones. Cloud ID se trata como GUID.
+- Secretos: almacenar tokens en Windows Credential Manager con persistencia del usuario; SQLite guarda únicamente configuración no secreta, estado y caché. No devolver token a frontend ni incluirlo en mensajes de error. Para despliegues fuera de Windows, el adaptador actual reporta plataforma no soportada.
+- Sincronización: la búsqueda incluye `assignee = currentUser()` y `reporter = currentUser()` más claves cacheadas vinculadas manualmente. Incremental aplica solapamiento de diez minutos sobre `updated`; reconciliación completa marca tareas observadas previamente pero no devueltas como stale. Las asociaciones locales no se alteran al actualizar campos Jira.
+- Confiabilidad: caché idempotente por instancia/ID externo, retry acotado para 429 y errores transitorios, respeto de Retry-After, y respuesta offline que conserva datos en SQLite. El programador local ejecuta sincronización incremental cada 15 minutos y completa semanalmente.
+- Seguridad: la aplicación solo emite GET remotos y POST a `search/jql` (lectura). No ejecuta comandos externos ni contenido de Jira. Descripciones se convierten a texto limitado y React las renderiza como texto, no HTML.
+- Consecuencias: la integración requiere una lectura real autorizada para certificarse; las pruebas simuladas no prueban scopes, permisos de proyectos ni configuración de cuenta Atlassian. Proyecto search usa paginación offset de su contrato, no `nextPageToken`.
+- Fuera de alcance: Jira writes, Jira webhooks, Jira Server/Data Center, integración GitHub, deploy y SQL Server.

@@ -2,14 +2,24 @@ using DeveloperControlCenter.Api;
 using DeveloperControlCenter.Infrastructure.Persistence;
 using DeveloperControlCenter.Infrastructure.Inventory;
 using Microsoft.EntityFrameworkCore;
+using DeveloperControlCenter.Application.Jira;
+using DeveloperControlCenter.Infrastructure.Jira;
+using System.Text.Json.Serialization;
 
 var builder = WebApplication.CreateBuilder(args);
+builder.Services.ConfigureHttpJsonOptions(options => options.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
 builder.Services.AddOpenApi();
 builder.Services.AddDbContextFactory<ControlCenterDbContext>(options =>
     options.UseSqlite(builder.Configuration.GetConnectionString("ControlCenter")));
 builder.Services.AddSingleton<DeveloperControlCenter.Application.Inventory.IRepositoryDiscovery, RepositoryDiscoveryService>();
 builder.Services.AddSingleton<RepositoryScanCoordinator>();
 builder.Services.AddSingleton<DeveloperControlCenter.Application.Inventory.IRepositoryFolderOpener, LocalRepositoryFolderOpener>();
+builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddSingleton<IJiraCredentialStore, WindowsCredentialStore>();
+builder.Services.AddSingleton<IJiraRemoteClientFactory, AtlassianJiraRemoteClientFactory>();
+builder.Services.AddScoped<IJiraDataStore, EfJiraDataStore>();
+builder.Services.AddScoped<IJiraApplicationService, JiraApplicationService>();
+builder.Services.AddHostedService<JiraSyncScheduler>();
 
 var app = builder.Build();
 await using (var scope = app.Services.CreateAsyncScope())
@@ -29,6 +39,7 @@ app.MapGet("/health", () => Results.Ok(new { status = "Healthy" }))
 
 app.MapInventoryEndpoints();
 app.MapWorkSessionEndpoints();
+app.MapJiraEndpoints();
 
 app.Run();
 

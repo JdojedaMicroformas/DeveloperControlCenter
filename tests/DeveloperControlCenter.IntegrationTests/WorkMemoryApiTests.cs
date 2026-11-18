@@ -32,7 +32,7 @@ public sealed class WorkMemoryApiTests
             Assert.Equal(HttpStatusCode.Created, create.StatusCode); sessionId = (await create.Content.ReadFromJsonAsync<IdResponse>())!.Id;
             var repeatedSession = await client.PostAsJsonAsync("/api/work-sessions", new { projectId, title = "Build payments flow", repositoryIds = new[] { repoTwo, repoOne }, idempotencyKey = "session-create-1" }); Assert.Equal(HttpStatusCode.OK, repeatedSession.StatusCode);
             var changedSession = await client.PostAsJsonAsync("/api/work-sessions", new { projectId, title = "Build payments flow", repositoryIds = new[] { repoOne }, idempotencyKey = "session-create-1" }); Assert.Equal(HttpStatusCode.Conflict, changedSession.StatusCode);
-            var first = new { idempotencyKey = "cp-1", content = Content("Start", "Progress one", "## Next\n- Continue") };
+            var first = new { idempotencyKey = "cp-1", content = Content("Start", "Progress one", "## Next\n- Continue", [new { kind = "Note", label = "Build", repositoryId = (Guid?)null, relativePath = (string?)null, value = (string?)"passed" }]) };
             var saved = await client.PostAsJsonAsync($"/api/work-sessions/{sessionId}/checkpoints", first); Assert.Equal(HttpStatusCode.Created, saved.StatusCode); checkpointId = (await saved.Content.ReadFromJsonAsync<IdResponse>())!.Id;
             var repeated = await client.PostAsJsonAsync($"/api/work-sessions/{sessionId}/checkpoints", first); Assert.Equal(HttpStatusCode.OK, repeated.StatusCode);
             var correction = await client.PostAsJsonAsync($"/api/work-sessions/{sessionId}/checkpoints/{checkpointId}/revisions", new { idempotencyKey = "correction-1", content = Content("Corrected", "Progress two", "## Ready\nDone") });
@@ -42,6 +42,8 @@ public sealed class WorkMemoryApiTests
             var searchResponse = await client.GetAsync("/api/work-sessions?search=Corrected"); var searchText = await searchResponse.Content.ReadAsStringAsync(); Assert.True(searchResponse.IsSuccessStatusCode, searchText); var search = System.Text.Json.JsonSerializer.Deserialize<SessionListItem[]>(searchText, new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true }); Assert.Single(search!);
             Assert.Equal(HttpStatusCode.NoContent, (await client.PostAsync($"/api/work-sessions/{sessionId}/close", null)).StatusCode);
             var revisions = await client.GetFromJsonAsync<SessionDetail>($"/api/work-sessions/{sessionId}"); Assert.Equal(2, revisions!.Checkpoints.Single().Revisions.Count);
+            using var detailJson = System.Text.Json.JsonDocument.Parse(await client.GetStringAsync($"/api/work-sessions/{sessionId}"));
+            Assert.False(string.IsNullOrWhiteSpace(detailJson.RootElement.GetProperty("checkpoints")[0].GetProperty("revisions")[0].GetProperty("evidence")[0].GetProperty("id").GetString()));
             await using var verificationScope = factory.Services.CreateAsyncScope();
             var database = verificationScope.ServiceProvider.GetRequiredService<ControlCenterDbContext>();
             var original = await database.CheckpointRevisions.OrderBy(x => x.Revision).FirstAsync(); original.Summary = "tampered";

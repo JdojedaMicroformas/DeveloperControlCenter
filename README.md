@@ -84,3 +84,5 @@ La búsqueda usa `POST /rest/api/3/search/jql` con `nextPageToken`; la búsqueda
 La prueba automatizada usa HTTP simulado y SQLite temporal. No hay credenciales Jira autorizadas en este entorno: la certificación real de lectura queda pendiente y no se considera aprobada. Antes de aceptar INC-03, configura una credencial de alcance mínimo mediante la UI, prueba `/myself`, lee una tarea permitida y documenta únicamente el resultado (sin token ni datos sensibles).
 
 Consulta el [procedimiento de estabilización y certificación INC-03.1](docs/verification/inc-03.1-stabilization.md) para React Doctor, estado de auditoría de dependencias y pasos de comprobación real.
+
+El estado de certificación INC-03.2, incluyendo dependencias bloqueadas por falta de credenciales y resultados de regresión, está en [certificación Jira Cloud](docs/verification/inc-03.2-jira-certification.md).

@@ -8,6 +8,7 @@ public sealed class ControlCenterDbContext(DbContextOptions<ControlCenterDbConte
     public DbSet<Project> Projects => Set<Project>();
     public DbSet<Repository> Repositories => Set<Repository>();
     public DbSet<RepositoryTechnology> RepositoryTechnologies => Set<RepositoryTechnology>();
+    public DbSet<RepositoryRemote> RepositoryRemotes => Set<RepositoryRemote>();
     public DbSet<ScanRoot> ScanRoots => Set<ScanRoot>();
     public DbSet<WorkSession> WorkSessions => Set<WorkSession>();
     public DbSet<WorkSessionRepository> WorkSessionRepositories => Set<WorkSessionRepository>();
@@ -23,6 +24,11 @@ public sealed class ControlCenterDbContext(DbContextOptions<ControlCenterDbConte
     public DbSet<ProjectJiraIssue> ProjectJiraIssues => Set<ProjectJiraIssue>();
     public DbSet<RepositoryJiraIssue> RepositoryJiraIssues => Set<RepositoryJiraIssue>();
     public DbSet<WorkSessionJiraIssue> WorkSessionJiraIssues => Set<WorkSessionJiraIssue>();
+    public DbSet<GitHubInstallation> GitHubInstallations => Set<GitHubInstallation>();
+    public DbSet<GitHubRepository> GitHubRepositories => Set<GitHubRepository>();
+    public DbSet<RepositoryGitHubLink> RepositoryGitHubLinks => Set<RepositoryGitHubLink>();
+    public DbSet<GitHubItem> GitHubItems => Set<GitHubItem>();
+    public DbSet<GitHubJiraAssociation> GitHubJiraAssociations => Set<GitHubJiraAssociation>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -53,6 +59,13 @@ public sealed class ControlCenterDbContext(DbContextOptions<ControlCenterDbConte
         {
             entity.HasKey(technology => new { technology.RepositoryId, technology.Name });
             entity.Property(technology => technology.Name).HasMaxLength(80).UseCollation("NOCASE");
+        });
+        modelBuilder.Entity<RepositoryRemote>(entity =>
+        {
+            entity.HasKey(x => new { x.RepositoryId, x.Name, x.Url, x.IsFetch, x.IsPush });
+            entity.Property(x => x.Name).HasMaxLength(128);
+            entity.Property(x => x.Url).HasMaxLength(2048);
+            entity.HasOne(x => x.Repository).WithMany(x => x.Remotes).HasForeignKey(x => x.RepositoryId).OnDelete(DeleteBehavior.Cascade);
         });
 
         modelBuilder.Entity<ScanRoot>(entity =>
@@ -181,6 +194,54 @@ public sealed class ControlCenterDbContext(DbContextOptions<ControlCenterDbConte
             entity.HasKey(x => new { x.WorkSessionId, x.JiraIssueId });
             entity.HasOne(x => x.WorkSession).WithMany().HasForeignKey(x => x.WorkSessionId).OnDelete(DeleteBehavior.Cascade);
             entity.HasOne(x => x.JiraIssue).WithMany(x => x.WorkSessionLinks).HasForeignKey(x => x.JiraIssueId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<GitHubInstallation>(entity =>
+        {
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.Name).HasMaxLength(160).IsRequired();
+            entity.Property(x => x.AccountLogin).HasMaxLength(200);
+            entity.Property(x => x.LastError).HasMaxLength(1200);
+            entity.HasIndex(x => new { x.AppId, x.InstallationId }).IsUnique();
+        });
+        modelBuilder.Entity<GitHubRepository>(entity =>
+        {
+            entity.HasKey(x => x.GitHubId);
+            entity.Property(x => x.OwnerLogin).HasMaxLength(200).IsRequired();
+            entity.Property(x => x.Name).HasMaxLength(200).IsRequired();
+            entity.Property(x => x.FullName).HasMaxLength(401).IsRequired();
+            entity.Property(x => x.DefaultBranch).HasMaxLength(512);
+            entity.Property(x => x.LastError).HasMaxLength(1200);
+            entity.HasIndex(x => new { x.InstallationId, x.FullName });
+            entity.HasOne(x => x.Installation).WithMany(x => x.Repositories).HasForeignKey(x => x.InstallationId).OnDelete(DeleteBehavior.Cascade);
+        });
+        modelBuilder.Entity<RepositoryGitHubLink>(entity =>
+        {
+            entity.HasKey(x => new { x.RepositoryId, x.GitHubRepositoryId });
+            entity.HasOne(x => x.Repository).WithMany().HasForeignKey(x => x.RepositoryId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne(x => x.GitHubRepository).WithMany(x => x.LocalLinks).HasForeignKey(x => x.GitHubRepositoryId).OnDelete(DeleteBehavior.Cascade);
+        });
+        modelBuilder.Entity<GitHubItem>(entity =>
+        {
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.ExternalKey).HasMaxLength(200).IsRequired();
+            entity.Property(x => x.Title).HasMaxLength(1000);
+            entity.Property(x => x.State).HasMaxLength(100);
+            entity.Property(x => x.Sha).HasMaxLength(128);
+            entity.Property(x => x.Branch).HasMaxLength(512);
+            entity.Property(x => x.Url).HasMaxLength(2048);
+            entity.HasIndex(x => new { x.GitHubRepositoryId, x.Kind, x.ExternalKey }).IsUnique();
+            entity.HasIndex(x => new { x.GitHubRepositoryId, x.Kind, x.RemoteUpdatedAtUtc });
+            entity.HasOne(x => x.GitHubRepository).WithMany(x => x.Items).HasForeignKey(x => x.GitHubRepositoryId).OnDelete(DeleteBehavior.Cascade);
+        });
+        modelBuilder.Entity<GitHubJiraAssociation>(entity =>
+        {
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.JiraKey).HasMaxLength(80).IsRequired();
+            entity.Property(x => x.Evidence).HasMaxLength(500).IsRequired();
+            entity.HasIndex(x => new { x.JiraIssueId, x.GitHubRepositoryId }).IsUnique();
+            entity.HasOne(x => x.JiraIssue).WithMany().HasForeignKey(x => x.JiraIssueId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne(x => x.GitHubRepository).WithMany().HasForeignKey(x => x.GitHubRepositoryId).OnDelete(DeleteBehavior.Cascade);
         });
     }
 }

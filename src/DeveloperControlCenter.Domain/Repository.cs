@@ -16,6 +16,7 @@ public sealed class Repository
     public DateTimeOffset? LastScannedAtUtc { get; set; }
     public bool IsAccessible { get; set; } = true;
     public ICollection<RepositoryTechnology> Technologies { get; set; } = new List<RepositoryTechnology>();
+    public ICollection<RepositoryRemote> Remotes { get; set; } = new List<RepositoryRemote>();
 }
 
 public enum RepositoryStatus

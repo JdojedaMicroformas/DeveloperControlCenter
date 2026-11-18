@@ -68,7 +68,7 @@ public sealed class RepositoryScanCoordinator(IServiceScopeFactory scopeFactory,
             root.LastScannedAtUtc = now;
             root.LastError = result.Issues.Count == 0 ? null : string.Join(Environment.NewLine, result.Issues.Select(issue => $"{issue.Path}: {issue.Message}"));
 
-            var knownRepositories = await database.Repositories.Include(repository => repository.Technologies).ToListAsync(state.Cancellation.Token);
+            var knownRepositories = await database.Repositories.Include(repository => repository.Technologies).Include(repository => repository.Remotes).ToListAsync(state.Cancellation.Token);
             var byPath = knownRepositories.ToDictionary(repository => repository.Path, StringComparer.OrdinalIgnoreCase);
             var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var snapshot in result.Repositories)
@@ -84,6 +84,17 @@ public sealed class RepositoryScanCoordinator(IServiceScopeFactory scopeFactory,
                 }
 
                 repository.RemoteUrl = snapshot.RemoteUrl;
+                var desiredRemotes = snapshot.Remotes ?? (snapshot.RemoteUrl is null ? [] : [new RepositoryRemoteSnapshot("origin", snapshot.RemoteUrl, true, true)]);
+                var remoteKeys = desiredRemotes.DistinctBy(item => (item.Name, item.Url, item.IsFetch, item.IsPush)).ToArray();
+                foreach (var obsolete in repository.Remotes.Where(existing => !remoteKeys.Any(item => item.Name == existing.Name && item.Url == existing.Url && item.IsFetch == existing.IsFetch && item.IsPush == existing.IsPush)).ToArray())
+                {
+                    repository.Remotes.Remove(obsolete);
+                    database.RepositoryRemotes.Remove(obsolete);
+                }
+                foreach (var remote in remoteKeys.Where(item => !repository.Remotes.Any(existing => existing.Name == item.Name && existing.Url == item.Url && existing.IsFetch == item.IsFetch && existing.IsPush == item.IsPush)))
+                {
+                    repository.Remotes.Add(new RepositoryRemote { Repository = repository, Name = remote.Name, Url = remote.Url, IsFetch = remote.IsFetch, IsPush = remote.IsPush });
+                }
                 repository.CurrentBranch = snapshot.CurrentBranch;
                 repository.LastCommitSha = snapshot.LastCommitSha;
                 repository.LastCommitMessage = snapshot.LastCommitMessage;

@@ -175,14 +175,26 @@ public sealed class RepositoryDiscoveryService : IRepositoryDiscovery
             throw new UnauthorizedAccessException("Git informó una raíz distinta a la carpeta descubierta; se omite para no registrar rutas fuera del ámbito.");
         }
         var remoteList = await GitAsync(repositoryPath, ["remote", "-v"], cancellationToken);
+        if (remoteList.ExitCode != 0)
+        {
+            throw new InvalidOperationException(string.IsNullOrWhiteSpace(remoteList.StandardError) ? "No se pudieron leer los remotos de Git." : remoteList.StandardError.Trim());
+        }
         var remotes = remoteList.StandardOutput.Split(["\r\n", "\n"], StringSplitOptions.RemoveEmptyEntries)
             .Select(line => line.Split('\t'))
             .Where(parts => parts.Length >= 2)
-            .Select(parts => (Name: parts[0].Trim(), Url: parts[1].Trim().EndsWith(" (fetch)", StringComparison.Ordinal) ? parts[1].Trim()[..^8] : parts[1].Trim()))
-            .DistinctBy(remote => remote.Name, StringComparer.OrdinalIgnoreCase)
+            .Select(parts =>
+            {
+                var descriptor = parts[1].Trim();
+                var isFetch = descriptor.EndsWith(" (fetch)", StringComparison.Ordinal);
+                var isPush = descriptor.EndsWith(" (push)", StringComparison.Ordinal);
+                var url = isFetch || isPush ? descriptor[..descriptor.LastIndexOf(" (", StringComparison.Ordinal)] : descriptor;
+                return new RepositoryRemoteSnapshot(parts[0].Trim(), SanitizeRemote(url), isFetch, isPush);
+            })
+            .GroupBy(remote => (remote.Name, remote.Url))
+            .Select(group => new RepositoryRemoteSnapshot(group.Key.Name, group.Key.Url, group.Any(remote => remote.IsFetch), group.Any(remote => remote.IsPush)))
             .ToArray();
-        var remoteUrl = remotes.FirstOrDefault(remote => remote.Name.Equals("origin", StringComparison.OrdinalIgnoreCase)).Url
-                        ?? remotes.FirstOrDefault().Url;
+        var remoteUrl = remotes.FirstOrDefault(remote => remote.Name.Equals("origin", StringComparison.OrdinalIgnoreCase))?.Url
+                        ?? remotes.FirstOrDefault()?.Url;
 
         var branch = await GitAsync(repositoryPath, ["branch", "--show-current"], cancellationToken);
         var commit = await GitAsync(repositoryPath, ["log", "-1", "--format=%H%n%s%n%cI"], cancellationToken);
@@ -222,7 +234,7 @@ public sealed class RepositoryDiscoveryService : IRepositoryDiscovery
             commitAt,
             string.IsNullOrWhiteSpace(status.StandardOutput) ? RepositoryStatus.Clean : RepositoryStatus.Dirty,
             kind,
-            await DetectTechnologiesAsync(repositoryPath, cancellationToken));
+            await DetectTechnologiesAsync(repositoryPath, cancellationToken), remotes);
     }
 
     private static async Task<GitResult> GitAsync(string path, IReadOnlyList<string> arguments, CancellationToken cancellationToken)

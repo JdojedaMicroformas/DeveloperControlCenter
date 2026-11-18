@@ -91,6 +91,199 @@ namespace DeveloperControlCenter.Infrastructure.Persistence.Migrations
                     b.ToTable("CheckpointRevisions");
                 });
 
+            modelBuilder.Entity("DeveloperControlCenter.Domain.GitHubInstallation", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("AccountLogin")
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("AppId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("InstallationId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("LastError")
+                        .HasMaxLength(1200)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset?>("LastFullSyncAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset?>("LastSuccessfulSyncAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset?>("LastTestedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset?>("RateLimitResetAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("State")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AppId", "InstallationId")
+                        .IsUnique();
+
+                    b.ToTable("GitHubInstallations");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.GitHubItem", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Branch")
+                        .HasMaxLength(512)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ExternalKey")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("GitHubRepositoryId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("IsStale")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Kind")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTimeOffset?>("RemoteUpdatedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Sha")
+                        .HasMaxLength(128)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("State")
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("SyncedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Title")
+                        .HasMaxLength(1000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Url")
+                        .HasMaxLength(2048)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("GitHubRepositoryId", "Kind", "ExternalKey")
+                        .IsUnique();
+
+                    b.HasIndex("GitHubRepositoryId", "Kind", "RemoteUpdatedAtUtc");
+
+                    b.ToTable("GitHubItems");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.GitHubJiraAssociation", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Evidence")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("GitHubRepositoryId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<Guid>("JiraIssueId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("JiraKey")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("State")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTimeOffset>("UpdatedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("GitHubRepositoryId");
+
+                    b.HasIndex("JiraIssueId", "GitHubRepositoryId")
+                        .IsUnique();
+
+                    b.ToTable("GitHubJiraAssociations");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.GitHubRepository", b =>
+                {
+                    b.Property<long>("GitHubId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("DefaultBranch")
+                        .HasMaxLength(512)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("FullName")
+                        .IsRequired()
+                        .HasMaxLength(401)
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("InstallationId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("IsPrivate")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("LastError")
+                        .HasMaxLength(1200)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset?>("LastErrorAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("OwnerLogin")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset?>("RemoteUpdatedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("SyncedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("GitHubId");
+
+                    b.HasIndex("InstallationId", "FullName");
+
+                    b.ToTable("GitHubRepositories");
+                });
+
             modelBuilder.Entity("DeveloperControlCenter.Domain.JiraInstance", b =>
                 {
                     b.Property<Guid>("Id")
@@ -399,6 +592,27 @@ namespace DeveloperControlCenter.Infrastructure.Persistence.Migrations
                     b.ToTable("Repositories");
                 });
 
+            modelBuilder.Entity("DeveloperControlCenter.Domain.RepositoryGitHubLink", b =>
+                {
+                    b.Property<Guid>("RepositoryId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("GitHubRepositoryId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("IsManuallyConfirmed")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTimeOffset>("LinkedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("RepositoryId", "GitHubRepositoryId");
+
+                    b.HasIndex("GitHubRepositoryId");
+
+                    b.ToTable("RepositoryGitHubLinks");
+                });
+
             modelBuilder.Entity("DeveloperControlCenter.Domain.RepositoryJiraIssue", b =>
                 {
                     b.Property<Guid>("RepositoryId")
@@ -415,6 +629,30 @@ namespace DeveloperControlCenter.Infrastructure.Persistence.Migrations
                     b.HasIndex("JiraIssueId");
 
                     b.ToTable("RepositoryJiraIssues");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.RepositoryRemote", b =>
+                {
+                    b.Property<Guid>("RepositoryId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Name")
+                        .HasMaxLength(128)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Url")
+                        .HasMaxLength(2048)
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("IsFetch")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("IsPush")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("RepositoryId", "Name", "Url", "IsFetch", "IsPush");
+
+                    b.ToTable("RepositoryRemotes");
                 });
 
             modelBuilder.Entity("DeveloperControlCenter.Domain.RepositoryTechnology", b =>
@@ -685,6 +923,47 @@ namespace DeveloperControlCenter.Infrastructure.Persistence.Migrations
                     b.Navigation("Checkpoint");
                 });
 
+            modelBuilder.Entity("DeveloperControlCenter.Domain.GitHubItem", b =>
+                {
+                    b.HasOne("DeveloperControlCenter.Domain.GitHubRepository", "GitHubRepository")
+                        .WithMany("Items")
+                        .HasForeignKey("GitHubRepositoryId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("GitHubRepository");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.GitHubJiraAssociation", b =>
+                {
+                    b.HasOne("DeveloperControlCenter.Domain.GitHubRepository", "GitHubRepository")
+                        .WithMany()
+                        .HasForeignKey("GitHubRepositoryId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("DeveloperControlCenter.Domain.JiraIssue", "JiraIssue")
+                        .WithMany()
+                        .HasForeignKey("JiraIssueId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("GitHubRepository");
+
+                    b.Navigation("JiraIssue");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.GitHubRepository", b =>
+                {
+                    b.HasOne("DeveloperControlCenter.Domain.GitHubInstallation", "Installation")
+                        .WithMany("Repositories")
+                        .HasForeignKey("InstallationId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Installation");
+                });
+
             modelBuilder.Entity("DeveloperControlCenter.Domain.JiraIssue", b =>
                 {
                     b.HasOne("DeveloperControlCenter.Domain.JiraInstance", "JiraInstance")
@@ -762,6 +1041,25 @@ namespace DeveloperControlCenter.Infrastructure.Persistence.Migrations
                     b.Navigation("Project");
                 });
 
+            modelBuilder.Entity("DeveloperControlCenter.Domain.RepositoryGitHubLink", b =>
+                {
+                    b.HasOne("DeveloperControlCenter.Domain.GitHubRepository", "GitHubRepository")
+                        .WithMany("LocalLinks")
+                        .HasForeignKey("GitHubRepositoryId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("DeveloperControlCenter.Domain.Repository", "Repository")
+                        .WithMany()
+                        .HasForeignKey("RepositoryId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("GitHubRepository");
+
+                    b.Navigation("Repository");
+                });
+
             modelBuilder.Entity("DeveloperControlCenter.Domain.RepositoryJiraIssue", b =>
                 {
                     b.HasOne("DeveloperControlCenter.Domain.JiraIssue", "JiraIssue")
@@ -777,6 +1075,17 @@ namespace DeveloperControlCenter.Infrastructure.Persistence.Migrations
                         .IsRequired();
 
                     b.Navigation("JiraIssue");
+
+                    b.Navigation("Repository");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.RepositoryRemote", b =>
+                {
+                    b.HasOne("DeveloperControlCenter.Domain.Repository", "Repository")
+                        .WithMany("Remotes")
+                        .HasForeignKey("RepositoryId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
 
                     b.Navigation("Repository");
                 });
@@ -892,6 +1201,18 @@ namespace DeveloperControlCenter.Infrastructure.Persistence.Migrations
                     b.Navigation("PendingItems");
                 });
 
+            modelBuilder.Entity("DeveloperControlCenter.Domain.GitHubInstallation", b =>
+                {
+                    b.Navigation("Repositories");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.GitHubRepository", b =>
+                {
+                    b.Navigation("Items");
+
+                    b.Navigation("LocalLinks");
+                });
+
             modelBuilder.Entity("DeveloperControlCenter.Domain.JiraInstance", b =>
                 {
                     b.Navigation("Issues");
@@ -920,6 +1241,8 @@ namespace DeveloperControlCenter.Infrastructure.Persistence.Migrations
 
             modelBuilder.Entity("DeveloperControlCenter.Domain.Repository", b =>
                 {
+                    b.Navigation("Remotes");
+
                     b.Navigation("Technologies");
                 });
 

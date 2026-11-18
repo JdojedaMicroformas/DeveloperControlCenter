@@ -14,5 +14,8 @@
 - Mantener la identidad `Project` separada de `Repository`; proteger el inventario existente cuando un escaneo sea parcial o inaccesible.
 - La memoria de trabajo se persiste en `WorkSession`, `WorkSessionRepository`, `Checkpoint` y revisiones append-only; una sesión puede vincular varios repositorios del proyecto.
 - Versionar cambios al formato de checkpoint; no actualizar ni borrar revisiones existentes. No ejecutar comandos o contenido guardado como datos.
+- La integración GitHub usa IDs externos estables y caché local; sincronizaciones no borran datos ni asociaciones manuales ante permisos denegados o fallos parciales.
+- Los secretos de GitHub App solo se guardan en Windows Credential Manager; los installation tokens viven solo en memoria. Las consultas de datos a GitHub son GET y solo apuntan a `api.github.com` sobre HTTPS.
+- Las relaciones Jira sugeridas desde GitHub nunca se confirman automáticamente, incluso si la clave parece única.
 - Tratar Markdown como texto sin HTML activo, rechazar secretos conocidos y limitar referencias de archivo a rutas relativas bajo repositorios asociados; no leer esas rutas.
 - Mantener tests reproducibles con SQLite temporal y comprobar recuperabilidad tras reiniciar el host.

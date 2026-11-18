@@ -4,7 +4,7 @@ export type Repository = {
   id: string; projectId: string | null; projectName: string | null; path: string; remoteUrl: string | null
   currentBranch: string | null; lastCommitSha: string | null; lastCommitMessage: string | null
   lastCommitAtUtc: string | null; status: string; kind: string; isAccessible: boolean
-  lastScannedAtUtc: string | null; technologies: string[]
+  lastScannedAtUtc: string | null; technologies: string[]; remotes?: { name: string; url: string; isFetch: boolean; isPush: boolean }[]
 }
 export type ScanJob = { id: string; rootId: string; status: string; repositoriesFound: number; issues: { path: string; message: string }[]; startedAtUtc: string; completedAtUtc: string | null }
 

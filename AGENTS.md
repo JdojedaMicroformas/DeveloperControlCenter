@@ -9,3 +9,6 @@
 - No incluir secretos, bases de datos locales, tokens ni archivos `.env` en Git.
 - Registrar decisiones arquitectónicas relevantes en `docs/decisions`.
 - Cada sesión Codex que cambie el repositorio debe guardar un checkpoint redactado y sin credenciales en `.checkpoints`.
+- El inventario solo inspecciona roots elegidos por el usuario, usa Git local de solo lectura y nunca ejecuta contenido de repositorios.
+- No seguir enlaces o junctions por defecto. La apertura del Explorador debe usar un ID catalogado validado bajo una raíz autorizada, nunca una ruta libre de la petición.
+- Mantener la identidad `Project` separada de `Repository`; proteger el inventario existente cuando un escaneo sea parcial o inaccesible.

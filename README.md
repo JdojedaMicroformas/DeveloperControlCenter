@@ -48,3 +48,13 @@ dotnet ef migrations add NombreDescriptivo --project src/DeveloperControlCenter.
 ```
 
 INC-00 instala la migración inicial automáticamente al iniciar la API. La base local no es un artefacto versionado.
+
+## Inventario local (INC-01)
+
+Desde **Projects & repositories** puedes crear proyectos, añadir varias carpetas locales autorizadas y escanearlas. Cada raíz limita la profundidad (1–20 niveles) y el número máximo de carpetas (1–50,000). Symlinks y junctions se omiten por defecto; si habilitas su seguimiento, solo se siguen destinos dentro de la raíz. Las rutas de red no se aceptan.
+
+El escaneo solo lee metadatos locales mediante comandos Git de lectura: remoto, rama, último commit y estado. No hace fetch/pull/push, no cambia ramas ni ejecuta scripts, hooks o tareas de build. Detecta tecnologías por archivos declarativos. Los errores parciales no borran ni marcan como ausentes los registros previos; en un escaneo completo, repositorios movidos conservan su fila anterior como `Missing` y aparecen en su nueva ruta.
+
+La API ofrece `GET/POST/PUT/DELETE /api/projects`, `GET/POST/PUT/DELETE /api/scan-roots`, `POST /api/scan-roots/{id}/scans`, `GET/DELETE /api/scans/{id}` y `GET /api/repositories` con filtros `search`, `projectId`, `technology` y `status`. Los trabajos en progreso viven en memoria y se cancelan por HTTP; los proyectos y el inventario se recuperan desde SQLite al reiniciar.
+
+La apertura de carpetas solo acepta el ID de un repositorio catalogado bajo una raíz aún accesible; la API no acepta rutas libres para abrir.

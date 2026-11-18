@@ -14,6 +14,8 @@ EF Core gestiona el esquema con migraciones versionadas. La cadena SQLite por de
 
 Los módulos de producto se organizan bajo `src/frontend/src/features`; componentes compartidos y configuración viven en carpetas separadas. Vite sirve el frontend durante el desarrollo.
 
+El catálogo de INC-01 mantiene proyectos y repositorios en entidades independientes. Las raíces de escaneo son explícitas y el descubrimiento está acotado; consulta [inventario local](inventory.md) para algoritmo, endpoints y controles de seguridad.
+
 ## Seguridad local
 
 Los secretos van en configuración local no versionada o en el almacén de secretos de .NET. No se agregan integraciones externas en INC-00.

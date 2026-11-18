@@ -1,21 +1,26 @@
 import './App.css'
+import { useState } from 'react'
+import { InventoryPage } from './features/inventory/InventoryPage'
 
 const modules = ['Projects', 'Repositories', 'Jira tasks', 'Codex sessions', 'SQL changes', 'Deployments']
 
 function App() {
+  const [section, setSection] = useState<'overview' | 'inventory'>('overview')
   return (
     <div className="shell">
       <aside className="sidebar">
         <a className="brand" href="#home"><span className="brand-mark">DC</span><span>Developer<br />Control Center</span></a>
         <p className="nav-label">WORKSPACE</p>
         <nav aria-label="Main navigation">
-          <a className="nav-item active" href="#overview"><span>⌂</span> Overview</a>
-          {modules.map((module) => <a className="nav-item muted" href="#modules" key={module}><span>○</span> {module}</a>)}
+          <button className={`nav-item nav-button ${section === 'overview' ? 'active' : ''}`} onClick={() => setSection('overview')}><span>⌂</span> Overview</button>
+          <button className={`nav-item nav-button ${section === 'inventory' ? 'active' : ''}`} onClick={() => setSection('inventory')}><span>▦</span> Projects &amp; repositories</button>
+          {modules.slice(2).map((module) => <span className="nav-item muted" aria-disabled="true" key={module}><span>○</span> {module}</span>)}
         </nav>
         <div className="sidebar-foot"><span className="status-dot" /> Local workspace</div>
       </aside>
-      <main className="main-content">
-        <header className="topbar"><span>Workspace <b>/</b> Overview</span><span className="local-badge">LOCAL ONLY</span></header>
+      <main id="home" className="main-content">
+        <header className="topbar"><span>Workspace <b>/</b> {section === 'overview' ? 'Overview' : 'Projects & repositories'}</span><span className="local-badge">LOCAL ONLY</span></header>
+        {section === 'inventory' ? <InventoryPage /> : <>
         <section className="welcome">
           <p className="eyebrow">DEVELOPER WORKSPACE</p>
           <h1>Good morning.</h1>
@@ -28,10 +33,11 @@ function App() {
           <article className="summary-card"><span className="card-icon green">↗</span><span className="card-label">Environments</span><strong>4</strong><small>TEST · QA · UAT · PROD</small></article>
         </section>
         <section className="lower-grid">
-          <article className="panel quick-panel"><div className="panel-heading"><div><p className="eyebrow">GET STARTED</p><h2>Build your workspace</h2></div><span className="panel-arrow">↗</span></div><p className="panel-copy">Add a project to bring its repository, tasks, sessions and deployment history together.</p><button type="button" disabled>＋ Add a project <span>Coming in INC-01</span></button></article>
+          <article className="panel quick-panel"><div className="panel-heading"><div><p className="eyebrow">GET STARTED</p><h2>Build your workspace</h2></div><span className="panel-arrow">↗</span></div><p className="panel-copy">Add a project to bring its repository, tasks, sessions and deployment history together.</p><button type="button" onClick={() => setSection('inventory')}>＋ Manage inventory <span>Projects &amp; repositories</span></button></article>
           <article className="panel environment-panel"><div className="panel-heading"><div><p className="eyebrow">DELIVERY PIPELINE</p><h2>Environments</h2></div></div><div className="environment-list">{['TEST', 'QA', 'UAT', 'PRODUCTION'].map((environment, index) => <div className="environment-row" key={environment}><span className={`environment-number n${index}`}>0{index + 1}</span><span>{environment}</span><span className="environment-state">Not configured</span></div>)}</div></article>
         </section>
         <footer>Developer Control Center <span>·</span> Local development foundation</footer>
+        </>}
       </main>
     </div>
   )

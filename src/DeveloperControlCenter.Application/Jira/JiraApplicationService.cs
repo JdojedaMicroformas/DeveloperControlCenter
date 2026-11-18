@@ -40,7 +40,13 @@ public sealed partial class JiraApplicationService(IJiraDataStore data, IJiraCre
             instance.JiraAccountId = user.AccountId; instance.JiraDisplayName = user.DisplayName;
             instance.State = JiraConnectionState.Connected; instance.LastError = null; instance.LastTestedAtUtc = timeProvider.GetUtcNow(); instance.NextSyncAtUtc = timeProvider.GetUtcNow().AddMinutes(15);
         }
-        catch (JiraRemoteException ex) { SetConnectionError(instance, ex); }
+        catch (JiraRemoteException ex)
+        {
+            SetConnectionError(instance, ex);
+            instance.NextSyncAtUtc = ex.State is JiraConnectionState.Offline or JiraConnectionState.RateLimited or JiraConnectionState.Error
+                ? timeProvider.GetUtcNow().Add(ex.RetryAfter ?? TimeSpan.FromMinutes(5))
+                : null;
+        }
         catch (InvalidOperationException ex) { instance.State = JiraConnectionState.InvalidCredentials; instance.LastError = ex.Message; instance.LastTestedAtUtc = timeProvider.GetUtcNow(); }
         await data.SaveConnectionAsync(instance, cancellationToken);
         return ToView(instance);

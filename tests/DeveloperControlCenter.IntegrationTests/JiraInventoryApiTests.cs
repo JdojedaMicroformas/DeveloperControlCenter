@@ -64,6 +64,10 @@ public sealed class JiraInventoryApiTests
             Assert.Equal(HttpStatusCode.OK, offline.StatusCode);
             var recoveredFromCache = await client.GetFromJsonAsync<JiraIssueView[]>("/api/jira/issues?includeStale=true");
             var cached = Assert.Single(recoveredFromCache!); Assert.Equal(issueId, cached.Id); Assert.True(cached.IsStale); Assert.Contains(localProjectId, cached.ProjectIds); Assert.Contains(repositoryId, cached.RepositoryIds);
+            remote.IsOffline = false;
+            var recovery = await client.PostAsync($"/api/jira/connections/{connection.Id}/sync?full=false", null);
+            Assert.Equal(HttpStatusCode.OK, recovery.StatusCode);
+            var refreshed = await client.GetFromJsonAsync<JiraIssueView[]>("/api/jira/issues?includeStale=true"); Assert.False(Assert.Single(refreshed!).IsStale);
 
             await using var verificationScope = factory.Services.CreateAsyncScope();
             var database = verificationScope.ServiceProvider.GetRequiredService<ControlCenterDbContext>();

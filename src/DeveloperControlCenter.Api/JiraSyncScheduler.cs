@@ -15,7 +15,9 @@ public sealed class JiraSyncScheduler(IServiceScopeFactory scopes, IDbContextFac
             try
             {
                 await using var database = await databases.CreateDbContextAsync(stoppingToken);
-                var connections = await database.JiraInstances.AsNoTracking().Where(x => x.State == JiraConnectionState.Connected).ToListAsync(stoppingToken);
+                var connections = await database.JiraInstances.AsNoTracking()
+                    .Where(x => x.State == JiraConnectionState.Connected || x.State == JiraConnectionState.Offline || x.State == JiraConnectionState.RateLimited || x.State == JiraConnectionState.Error)
+                    .ToListAsync(stoppingToken);
                 var now = clock.GetUtcNow();
                 foreach (var connection in connections.Where(x => x.NextSyncAtUtc is null || x.NextSyncAtUtc <= now))
                 {

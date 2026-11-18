@@ -72,3 +72,13 @@ Para ejecutar los tests de memoria de trabajo:
 ```powershell
 dotnet test DeveloperControlCenter.sln -m:1
 ```
+
+## Jira Cloud de solo lectura (INC-03)
+
+Abre **Jira tasks** para configurar una conexión, probarla, sincronizarla y asociar tareas con proyectos, repositorios o sesiones Codex locales. Se aceptan sitios `https://<sitio>.atlassian.net`. Los tokens personales usan Basic Auth contra el sitio; los tokens scoped usan el gateway fijo de Atlassian con Cloud ID (Basic para usuario, Bearer para service account). Usa alcances de lectura, por ejemplo `read:jira-work` y `read:jira-user` para la identidad actual; Jira debe conceder visibilidad de los proyectos correspondientes.
+
+El token se guarda en Windows Credential Manager bajo el usuario actual. SQLite solo conserva metadatos de conexión y la caché de tareas. El token se envía únicamente al API local al guardar la conexión, no se devuelve al frontend y no debe copiarse a logs, checkpoints o capturas. Para eliminar la credencial local usa `DELETE /api/jira/connections/{id}`; también revoca el token en Atlassian si ya no debe ser válido. Esta integración no modifica tareas ni proyectos Jira.
+
+La búsqueda usa `POST /rest/api/3/search/jql` con `nextPageToken`; la búsqueda de proyectos usa su paginación `startAt`. No se siguen redirecciones. Se limita la conexión a HTTPS de sitios `*.atlassian.net` o al gateway `api.atlassian.com`; respuestas 401/403, 429 y errores de red se presentan como credenciales inválidas, permisos, rate limit o estado offline. La caché permanece disponible cuando Jira no responde y se marca potencialmente desactualizada. La sincronización incremental aplica diez minutos de solapamiento; la reconciliación completa se puede iniciar manualmente y también se agenda semanalmente.
+
+La prueba automatizada usa HTTP simulado y SQLite temporal. No hay credenciales Jira autorizadas en este entorno: la certificación real de lectura queda pendiente y no se considera aprobada. Antes de aceptar INC-03, configura una credencial de alcance mínimo mediante la UI, prueba `/myself`, lee una tarea permitida y documenta únicamente el resultado (sin token ni datos sensibles).

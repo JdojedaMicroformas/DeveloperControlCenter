@@ -2,11 +2,12 @@ import './App.css'
 import { useState } from 'react'
 import { InventoryPage } from './features/inventory/InventoryPage'
 import { WorkSessionsPage } from './features/work-sessions/WorkSessionsPage'
+import { JiraPage } from './features/jira/JiraPage'
 
 const modules = ['Projects', 'Repositories', 'Jira tasks', 'Codex sessions', 'SQL changes', 'Deployments']
 
 function App() {
-  const [section, setSection] = useState<'overview' | 'inventory' | 'sessions'>('overview')
+  const [section, setSection] = useState<'overview' | 'inventory' | 'sessions' | 'jira'>('overview')
   return (
     <div className="shell">
       <aside className="sidebar">
@@ -16,14 +17,15 @@ function App() {
           <button className={`nav-item nav-button ${section === 'overview' ? 'active' : ''}`} onClick={() => setSection('overview')}><span>⌂</span> Overview</button>
           <button className={`nav-item nav-button ${section === 'inventory' ? 'active' : ''}`} onClick={() => setSection('inventory')}><span>▦</span> Projects &amp; repositories</button>
           <button className={`nav-item nav-button ${section === 'sessions' ? 'active' : ''}`} onClick={() => setSection('sessions')}><span>◷</span> Codex sessions</button>
-          {modules.slice(2).filter(module => module !== 'Codex sessions').map((module) => <span className="nav-item muted" aria-disabled="true" key={module}><span>○</span> {module}</span>)}
+          <button className={`nav-item nav-button ${section === 'jira' ? 'active' : ''}`} onClick={() => setSection('jira')}><span>↗</span> Jira tasks</button>
+          {modules.slice(2).filter(module => module !== 'Codex sessions' && module !== 'Jira tasks').map((module) => <span className="nav-item muted" aria-disabled="true" key={module}><span>○</span> {module}</span>)}
         </nav>
         <div className="sidebar-foot"><span className="status-dot" /> Local workspace</div>
       </aside>
       <main id="home" className="main-content">
-        <header className="topbar"><span>Workspace <b>/</b> {section === 'overview' ? 'Overview' : section === 'inventory' ? 'Projects & repositories' : 'Codex sessions'}</span><span className="local-badge">LOCAL ONLY</span></header>
+        <header className="topbar"><span>Workspace <b>/</b> {section === 'overview' ? 'Overview' : section === 'inventory' ? 'Projects & repositories' : section === 'sessions' ? 'Codex sessions' : 'Jira tasks'}</span><span className="local-badge">LOCAL ONLY</span></header>
         {section === 'inventory' ? <InventoryPage /> : <>
-        {section === 'sessions' ? <WorkSessionsPage /> : <>
+        {section === 'sessions' ? <WorkSessionsPage /> : section === 'jira' ? <JiraPage /> : <>
         <section className="welcome">
           <p className="eyebrow">DEVELOPER WORKSPACE</p>
           <h1>Good morning.</h1>

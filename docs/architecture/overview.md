@@ -18,6 +18,8 @@ El catálogo de INC-01 mantiene proyectos y repositorios en entidades independie
 
 La memoria de trabajo INC-02 guarda sesiones asociadas a proyectos y múltiples repositorios. Los checkpoints son agregados ordenados por sesión y cada corrección agrega una revisión inmutable con formato explícito y datos de decisiones, pendientes y evidencia. La exportación de contexto se genera desde SQLite y no lee los archivos referenciados. Consulta [ADR 0003](../decisions/0003-work-memory.md).
 
+La integración Jira Cloud INC-03 mantiene `JiraInstance`, `JiraProject` y `JiraIssue` separados de `Project`, `Repository` y `WorkSession`. El identificador externo de una tarea es `(instancia Jira, issue ID)`. Asociaciones locales usan tablas puente. Application coordina credenciales, lecturas y sincronización; Infrastructure implementa REST v3, Credential Manager de Windows y caché EF Core; API define rutas HTTP delgadas y un programador local de sincronización. Consulta [ADR 0004](../decisions/0004-jira-read-only.md) y [guía Jira](jira-integration.md).
+
 ## Seguridad local
 
 Los secretos van en configuración local no versionada o en el almacén de secretos de .NET. No se agregan integraciones externas en INC-00.

@@ -91,6 +91,199 @@ namespace DeveloperControlCenter.Infrastructure.Persistence.Migrations
                     b.ToTable("CheckpointRevisions");
                 });
 
+            modelBuilder.Entity("DeveloperControlCenter.Domain.JiraInstance", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("AccountEmail")
+                        .HasMaxLength(320)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("AuthenticationMode")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("CloudId")
+                        .HasMaxLength(80)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("JiraAccountId")
+                        .HasMaxLength(128)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("JiraDisplayName")
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("LastError")
+                        .HasMaxLength(1000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset?>("LastFullSyncAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset?>("LastSuccessfulSyncAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset?>("LastTestedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(120)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset?>("NextSyncAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SiteUrl")
+                        .IsRequired()
+                        .HasMaxLength(512)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("State")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTimeOffset>("UpdatedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("SiteUrl", "AuthenticationMode", "CloudId")
+                        .IsUnique();
+
+                    b.ToTable("JiraInstances");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.JiraIssue", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("AssigneeAccountId")
+                        .HasMaxLength(128)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("AssigneeDisplayName")
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset?>("CreatedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("DescriptionText")
+                        .HasMaxLength(16000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ExternalIssueId")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("IsAssignedToCurrentUser")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("IsReportedByCurrentUser")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("IsStale")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("IssueKey")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("TEXT")
+                        .UseCollation("NOCASE");
+
+                    b.Property<string>("IssueTypeName")
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("JiraInstanceId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid?>("JiraProjectId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset?>("JiraUpdatedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset?>("LastObservedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ReporterAccountId")
+                        .HasMaxLength(128)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ReporterDisplayName")
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("StatusName")
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Summary")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("SyncedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("JiraProjectId");
+
+                    b.HasIndex("JiraInstanceId", "ExternalIssueId")
+                        .IsUnique();
+
+                    b.HasIndex("JiraInstanceId", "IssueKey");
+
+                    b.ToTable("JiraIssues");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.JiraProject", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ExternalProjectId")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("JiraInstanceId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ProjectKey")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("TEXT")
+                        .UseCollation("NOCASE");
+
+                    b.Property<DateTimeOffset>("SyncedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("JiraInstanceId", "ExternalProjectId")
+                        .IsUnique();
+
+                    b.ToTable("JiraProjects");
+                });
+
             modelBuilder.Entity("DeveloperControlCenter.Domain.Project", b =>
                 {
                     b.Property<Guid>("Id")
@@ -115,6 +308,39 @@ namespace DeveloperControlCenter.Infrastructure.Persistence.Migrations
                     b.HasKey("Id");
 
                     b.ToTable("Projects");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.ProjectJiraIssue", b =>
+                {
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("JiraIssueId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("LinkedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("ProjectId", "JiraIssueId");
+
+                    b.HasIndex("JiraIssueId");
+
+                    b.ToTable("ProjectJiraIssues");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.ProjectJiraProject", b =>
+                {
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("JiraProjectId")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("ProjectId", "JiraProjectId");
+
+                    b.HasIndex("JiraProjectId");
+
+                    b.ToTable("ProjectJiraProjects");
                 });
 
             modelBuilder.Entity("DeveloperControlCenter.Domain.Repository", b =>
@@ -171,6 +397,24 @@ namespace DeveloperControlCenter.Infrastructure.Persistence.Migrations
                     b.HasIndex("ProjectId");
 
                     b.ToTable("Repositories");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.RepositoryJiraIssue", b =>
+                {
+                    b.Property<Guid>("RepositoryId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("JiraIssueId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("LinkedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("RepositoryId", "JiraIssueId");
+
+                    b.HasIndex("JiraIssueId");
+
+                    b.ToTable("RepositoryJiraIssues");
                 });
 
             modelBuilder.Entity("DeveloperControlCenter.Domain.RepositoryTechnology", b =>
@@ -386,6 +630,24 @@ namespace DeveloperControlCenter.Infrastructure.Persistence.Migrations
                     b.ToTable("WorkSessions");
                 });
 
+            modelBuilder.Entity("DeveloperControlCenter.Domain.WorkSessionJiraIssue", b =>
+                {
+                    b.Property<Guid>("WorkSessionId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("JiraIssueId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("LinkedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("WorkSessionId", "JiraIssueId");
+
+                    b.HasIndex("JiraIssueId");
+
+                    b.ToTable("WorkSessionJiraIssues");
+                });
+
             modelBuilder.Entity("DeveloperControlCenter.Domain.WorkSessionRepository", b =>
                 {
                     b.Property<Guid>("WorkSessionId")
@@ -423,6 +685,73 @@ namespace DeveloperControlCenter.Infrastructure.Persistence.Migrations
                     b.Navigation("Checkpoint");
                 });
 
+            modelBuilder.Entity("DeveloperControlCenter.Domain.JiraIssue", b =>
+                {
+                    b.HasOne("DeveloperControlCenter.Domain.JiraInstance", "JiraInstance")
+                        .WithMany("Issues")
+                        .HasForeignKey("JiraInstanceId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("DeveloperControlCenter.Domain.JiraProject", "JiraProject")
+                        .WithMany()
+                        .HasForeignKey("JiraProjectId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.Navigation("JiraInstance");
+
+                    b.Navigation("JiraProject");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.JiraProject", b =>
+                {
+                    b.HasOne("DeveloperControlCenter.Domain.JiraInstance", "JiraInstance")
+                        .WithMany("Projects")
+                        .HasForeignKey("JiraInstanceId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("JiraInstance");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.ProjectJiraIssue", b =>
+                {
+                    b.HasOne("DeveloperControlCenter.Domain.JiraIssue", "JiraIssue")
+                        .WithMany("ProjectLinks")
+                        .HasForeignKey("JiraIssueId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("DeveloperControlCenter.Domain.Project", "Project")
+                        .WithMany()
+                        .HasForeignKey("ProjectId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("JiraIssue");
+
+                    b.Navigation("Project");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.ProjectJiraProject", b =>
+                {
+                    b.HasOne("DeveloperControlCenter.Domain.JiraProject", "JiraProject")
+                        .WithMany("LocalProjectLinks")
+                        .HasForeignKey("JiraProjectId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("DeveloperControlCenter.Domain.Project", "Project")
+                        .WithMany()
+                        .HasForeignKey("ProjectId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("JiraProject");
+
+                    b.Navigation("Project");
+                });
+
             modelBuilder.Entity("DeveloperControlCenter.Domain.Repository", b =>
                 {
                     b.HasOne("DeveloperControlCenter.Domain.Project", "Project")
@@ -431,6 +760,25 @@ namespace DeveloperControlCenter.Infrastructure.Persistence.Migrations
                         .OnDelete(DeleteBehavior.SetNull);
 
                     b.Navigation("Project");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.RepositoryJiraIssue", b =>
+                {
+                    b.HasOne("DeveloperControlCenter.Domain.JiraIssue", "JiraIssue")
+                        .WithMany("RepositoryLinks")
+                        .HasForeignKey("JiraIssueId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("DeveloperControlCenter.Domain.Repository", "Repository")
+                        .WithMany()
+                        .HasForeignKey("RepositoryId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("JiraIssue");
+
+                    b.Navigation("Repository");
                 });
 
             modelBuilder.Entity("DeveloperControlCenter.Domain.RepositoryTechnology", b =>
@@ -492,6 +840,25 @@ namespace DeveloperControlCenter.Infrastructure.Persistence.Migrations
                     b.Navigation("Project");
                 });
 
+            modelBuilder.Entity("DeveloperControlCenter.Domain.WorkSessionJiraIssue", b =>
+                {
+                    b.HasOne("DeveloperControlCenter.Domain.JiraIssue", "JiraIssue")
+                        .WithMany("WorkSessionLinks")
+                        .HasForeignKey("JiraIssueId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("DeveloperControlCenter.Domain.WorkSession", "WorkSession")
+                        .WithMany()
+                        .HasForeignKey("WorkSessionId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("JiraIssue");
+
+                    b.Navigation("WorkSession");
+                });
+
             modelBuilder.Entity("DeveloperControlCenter.Domain.WorkSessionRepository", b =>
                 {
                     b.HasOne("DeveloperControlCenter.Domain.Repository", "Repository")
@@ -523,6 +890,27 @@ namespace DeveloperControlCenter.Infrastructure.Persistence.Migrations
                     b.Navigation("Evidence");
 
                     b.Navigation("PendingItems");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.JiraInstance", b =>
+                {
+                    b.Navigation("Issues");
+
+                    b.Navigation("Projects");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.JiraIssue", b =>
+                {
+                    b.Navigation("ProjectLinks");
+
+                    b.Navigation("RepositoryLinks");
+
+                    b.Navigation("WorkSessionLinks");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.JiraProject", b =>
+                {
+                    b.Navigation("LocalProjectLinks");
                 });
 
             modelBuilder.Entity("DeveloperControlCenter.Domain.Project", b =>

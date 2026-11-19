@@ -6,6 +6,7 @@ using DeveloperControlCenter.Application.WorkMemory;
 using DeveloperControlCenter.Domain;
 using DeveloperControlCenter.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Data.Sqlite;
 
 namespace DeveloperControlCenter.Infrastructure.Alerts;
 
@@ -127,7 +128,7 @@ public sealed class EfAlertApplicationService(
             .Include(x => x.CompareAgainstEnvironment).Include(x => x.RequiredComponents).AsQueryable();
         if (projectId.HasValue) q = q.Where(x => x.Release!.ProjectId == projectId);
         if (releaseId.HasValue) q = q.Where(x => x.ReleaseId == releaseId);
-        return (await q.OrderBy(x => x.TargetAtUtc).ToListAsync(ct)).Select(PolicyView).ToArray();
+        return (await q.ToListAsync(ct)).OrderBy(x => x.TargetAtUtc).Select(PolicyView).ToArray();
     }
 
     public async Task<AlertRolloutPolicyView> SaveRolloutPolicyAsync(AlertRolloutPolicyInput input, CancellationToken ct)
@@ -286,17 +287,34 @@ public sealed class EfAlertApplicationService(
     private async Task<AlertPage> ListAlertsAsync(AlertFilter f, CancellationToken ct)
     {
         var page = Math.Max(1, f.Page); var size = Math.Clamp(f.PageSize, 1, 100);
-        await using var db = await databaseFactory.CreateDbContextAsync(ct); var q = AlertQuery(db);
-        if (f.ProjectId.HasValue) q = q.Where(x => x.ConditionIdentity!.ProjectId == f.ProjectId);
-        if (f.State.HasValue) q = q.Where(x => x.State == f.State);
-        if (f.Severity.HasValue) q = q.Where(x => x.Severity == f.Severity);
-        if (!string.IsNullOrWhiteSpace(f.RuleCode)) q = q.Where(x => x.ConditionIdentity!.AlertRule!.Code == f.RuleCode);
-        if (f.SourceKind.HasValue) q = q.Where(x => x.ConditionIdentity!.SourceKind == f.SourceKind);
-        var all = await q.ToListAsync(ct);
-        if (f.FromUtc.HasValue) all = all.Where(x => x.FirstDetectedAtUtc >= f.FromUtc.Value).ToList();
-        if (f.ToUtc.HasValue) all = all.Where(x => x.FirstDetectedAtUtc <= f.ToUtc.Value).ToList();
-        var total = all.Count; var items = all.OrderByDescending(x => x.LastDetectedAtUtc).ThenBy(x => x.Id)
-            .Skip((page - 1) * size).Take(size).ToList();
+        await using var db = await databaseFactory.CreateDbContextAsync(ct);
+        var from = " FROM Alerts a JOIN AlertConditionIdentities i ON i.Id = a.ConditionIdentityId JOIN AlertRules r ON r.Id = i.AlertRuleId WHERE 1 = 1";
+        var parameters = new List<SqliteParameter>();
+        void Add(string predicate, string name, object value)
+        {
+            from += predicate;
+            parameters.Add(new SqliteParameter(name, value));
+        }
+        if (f.ProjectId is Guid projectId) Add(" AND i.ProjectId = $projectId", "$projectId", projectId);
+        if (f.State is AlertState state) Add(" AND a.State = $state", "$state", (int)state);
+        if (f.Severity is AlertSeverity severity) Add(" AND a.Severity = $severity", "$severity", (int)severity);
+        if (!string.IsNullOrWhiteSpace(f.RuleCode)) Add(" AND r.Code = $ruleCode", "$ruleCode", f.RuleCode.Trim());
+        if (f.SourceKind is AlertSourceKind sourceKind) Add(" AND i.SourceKind = $sourceKind", "$sourceKind", (int)sourceKind);
+        if (f.FromUtc is DateTimeOffset fromUtc) Add(" AND julianday(a.FirstDetectedAtUtc) >= julianday($fromUtc)", "$fromUtc", fromUtc.ToUniversalTime().ToString("O"));
+        if (f.ToUtc is DateTimeOffset toUtc) Add(" AND julianday(a.FirstDetectedAtUtc) <= julianday($toUtc)", "$toUtc", toUtc.ToUniversalTime().ToString("O"));
+
+        var countSql = "SELECT COUNT(*) AS Value" + from;
+        var total = await db.Database.SqlQueryRaw<int>(countSql, parameters.Cast<object>().ToArray()).SingleAsync(ct);
+        var pageParameters = parameters.Select(p => new SqliteParameter(p.ParameterName, p.Value)).Cast<object>().ToList();
+        pageParameters.Add(new SqliteParameter("$limit", size));
+        pageParameters.Add(new SqliteParameter("$offset", (page - 1) * size));
+        var pageSql = "SELECT a.*" + from + " ORDER BY julianday(a.LastDetectedAtUtc) DESC, a.Id ASC LIMIT $limit OFFSET $offset";
+        var pageRows = await db.Alerts.FromSqlRaw(pageSql, pageParameters.ToArray()).AsNoTracking()
+            .Include(x => x.ConditionIdentity).ThenInclude(x => x!.AlertRule)
+            .Include(x => x.Events)
+            .Include(x => x.ConditionIdentity).ThenInclude(x => x!.Suppressions)
+            .ToListAsync(ct);
+        var items = pageRows.OrderByDescending(x => x.LastDetectedAtUtc).ThenBy(x => x.Id).ToArray();
         var now = timeProvider.GetUtcNow(); return new AlertPage(items.Select(x => View(x, now)).ToArray(), page, size, total);
     }
 

@@ -16,8 +16,16 @@ public static class AlertEndpoints
         alerts.MapGet("/", async (Guid? projectId, AlertState? state, AlertSeverity? severity, string? ruleCode,
             AlertSourceKind? sourceKind, DateTimeOffset? fromUtc, DateTimeOffset? toUtc, int? page, int? pageSize,
             IAlertApplicationService service, CancellationToken ct) =>
-            Results.Ok(await service.GetAlertsAsync(new AlertFilter(projectId, state, severity, ruleCode, sourceKind, fromUtc, toUtc,
-                page ?? 1, pageSize ?? 50), ct)));
+        {
+            if (state is { } stateValue && !Enum.IsDefined(stateValue) ||
+                severity is { } severityValue && !Enum.IsDefined(severityValue) ||
+                sourceKind is { } sourceValue && !Enum.IsDefined(sourceValue) ||
+                page is < 1 || pageSize is < 1 or > 100 ||
+                fromUtc is { } from && toUtc is { } to && from > to)
+                return Results.BadRequest(new { message = "Invalid alert filters or pagination values." });
+            return Results.Ok(await service.GetAlertsAsync(new AlertFilter(projectId, state, severity, ruleCode, sourceKind, fromUtc, toUtc,
+                page ?? 1, pageSize ?? 50), ct));
+        });
         alerts.MapGet("/{id:guid}", async (Guid id, IAlertApplicationService service, CancellationToken ct) =>
             await service.GetAlertAsync(id, ct) is { } value ? Results.Ok(value) : Results.NotFound());
         alerts.MapPost("/{id:guid}/acknowledgement", (Guid id, AcknowledgeAlertInput input, IAlertApplicationService service, CancellationToken ct) =>

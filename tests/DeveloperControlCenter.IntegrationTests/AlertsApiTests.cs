@@ -12,12 +12,15 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Xunit.Abstractions;
 
 namespace DeveloperControlCenter.IntegrationTests;
 
 public sealed class AlertsApiTests
 {
+    private readonly ITestOutputHelper output;
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web) { Converters = { new JsonStringEnumConverter() } };
+    public AlertsApiTests(ITestOutputHelper output) => this.output = output;
     [Fact]
     public async Task Evaluation_is_local_idempotent_and_recoverable_after_host_restart()
     {
@@ -289,6 +292,250 @@ public sealed class AlertsApiTests
             (await client.PostAsync("/api/alerts/evaluate?fullReconciliation=true", null)).EnsureSuccessStatusCode();
             var ciAlerts = await client.GetFromJsonAsync<AlertPage>("/api/alerts?ruleCode=ci-failed", JsonOptions);
             Assert.Equal(0, ciAlerts!.TotalCount);
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Alert_events_and_rule_revisions_are_append_only_in_sqlite()
+    {
+        var root = TestingSqliteDatabase.CreateRoot("dcc-alerts-append-only");
+        try
+        {
+            using var factory = new AlertsFactory(Path.Combine(root, "alerts.db"));
+            using var client = factory.CreateClient();
+            var rules = await client.GetFromJsonAsync<AlertRuleView[]>("/api/alert-rules", JsonOptions);
+            var ruleId = rules!.Single(x => x.Code == "ci-failed").Id;
+            Guid eventId; Guid revisionId;
+            await using (var scope = factory.Services.CreateAsyncScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<ControlCenterDbContext>();
+                var identity = new AlertConditionIdentity { AlertRuleId = ruleId, SourceKind = AlertSourceKind.GitHubCheck,
+                    SourceKey = "synthetic", ScopeKey = "test", DeduplicationKey = Guid.NewGuid().ToString("N") };
+                var alert = new Alert { ConditionIdentity = identity, State = AlertState.Resolved, Severity = AlertSeverity.Medium,
+                    RuleRevision = 1, Title = "Synthetic", Description = "Synthetic", ResolutionReason = "test" };
+                var historyEvent = new AlertEvent { Alert = alert, Kind = AlertEventKind.Triggered, EventKey = "synthetic-event",
+                    PayloadHash = new string('A', 64), Actor = "test" };
+                db.AddRange(identity, alert, historyEvent);
+                await db.SaveChangesAsync(); eventId = historyEvent.Id;
+                revisionId = await db.AlertRuleRevisions.Where(x => x.AlertRuleId == ruleId).Select(x => x.Id).SingleAsync();
+            }
+
+            await using (var scope = factory.Services.CreateAsyncScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<ControlCenterDbContext>();
+                var historyEvent = await db.AlertEvents.SingleAsync(x => x.Id == eventId);
+                historyEvent.Reason = "tampered";
+                await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync());
+            }
+            await using (var scope = factory.Services.CreateAsyncScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<ControlCenterDbContext>();
+                var revision = await db.AlertRuleRevisions.SingleAsync(x => x.Id == revisionId);
+                revision.ParametersJson = "{\"tampered\":true}";
+                await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync());
+            }
+            var invalid = await client.GetAsync("/api/alerts?state=999&pageSize=5000");
+            Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Alert_list_performance_scales_with_sqlite_pagination()
+    {
+        var root = TestingSqliteDatabase.CreateRoot("dcc-alerts-performance");
+        try
+        {
+            using var factory = new AlertsFactory(Path.Combine(root, "alerts.db"));
+            using var client = factory.CreateClient();
+            var rules = await client.GetFromJsonAsync<AlertRuleView[]>("/api/alert-rules", JsonOptions);
+            var ruleId = rules!.Single(x => x.Code == "ci-failed").Id;
+            var process = System.Diagnostics.Process.GetCurrentProcess();
+            long seed = 0;
+            foreach (var size in new[] { 1_000, 10_000, 100_000 })
+            {
+                var batch = size - (int)seed;
+                await using (var scope = factory.Services.CreateAsyncScope())
+                {
+                    var db = scope.ServiceProvider.GetRequiredService<ControlCenterDbContext>();
+                    await db.Database.ExecuteSqlInterpolatedAsync($"""
+                        WITH RECURSIVE seq(n) AS (VALUES (1) UNION ALL SELECT n + 1 FROM seq WHERE n < {batch})
+                        INSERT INTO AlertConditionIdentities
+                            (Id, AlertRuleId, ProjectId, SourceKind, SourceKey, ScopeKey, DeduplicationKey,
+                             IsSuppressedUntilClear, SuppressionUntilUtc, NextEvaluationAtUtc, UpdatedAtUtc)
+                        SELECT printf('b%07x-0000-0000-0000-%012x', n + {seed}, n + {seed}), {ruleId}, NULL, 8,
+                               printf('perf-%d', n + {seed}), 'perf', printf('perf-key-%d', n + {seed}),
+                               0, NULL, NULL, strftime('%Y-%m-%dT%H:%M:%f+00:00','now') FROM seq;
+
+                        WITH RECURSIVE seq(n) AS (VALUES (1) UNION ALL SELECT n + 1 FROM seq WHERE n < {batch})
+                        INSERT INTO Alerts
+                            (Id, ConditionIdentityId, Occurrence, State, Severity, RuleRevision, Title, Description,
+                             FirstDetectedAtUtc, LastDetectedAtUtc, AcknowledgedAtUtc, AcknowledgedBy, ResolvedAtUtc, ResolutionReason)
+                        SELECT printf('a%07x-0000-0000-0000-%012x', n + {seed}, n + {seed}),
+                               printf('b%07x-0000-0000-0000-%012x', n + {seed}, n + {seed}),
+                               1, 2, 1, 1, 'Synthetic alert', 'Performance certification row',
+                               strftime('%Y-%m-%dT%H:%M:%f+00:00','now', printf('-%d seconds', n + {seed})),
+                               strftime('%Y-%m-%dT%H:%M:%f+00:00','now', printf('-%d seconds', n + {seed})),
+                               NULL, NULL, strftime('%Y-%m-%dT%H:%M:%f+00:00','now'), 'synthetic' FROM seq;
+                        """);
+                }
+                seed = size;
+                var latencies = new List<double>();
+                var memoryBefore = GC.GetTotalMemory(forceFullCollection: false);
+                for (var sample = 0; sample < 7; sample++)
+                {
+                    var timer = System.Diagnostics.Stopwatch.StartNew();
+                    var result = await client.GetFromJsonAsync<AlertPage>("/api/alerts?state=Resolved&page=1&pageSize=50", JsonOptions);
+                    timer.Stop();
+                    Assert.Equal(size, result!.TotalCount);
+                    Assert.Equal(50, result.Items.Count);
+                    Assert.True(result.Items.Zip(result.Items.Skip(1), (left, right) => left.LastDetectedAtUtc >= right.LastDetectedAtUtc).All(x => x));
+                    latencies.Add(timer.Elapsed.TotalMilliseconds);
+                }
+                latencies.Sort();
+                var p50 = latencies[3]; var p95 = latencies[6];
+                var managedHeapDeltaMb = (GC.GetTotalMemory(forceFullCollection: false) - memoryBefore) / 1024d / 1024d;
+                output.WriteLine($"alerts={size}; p50_ms={p50:F2}; p95_ms={p95:F2}; process_working_set_mb={process.WorkingSet64 / 1024d / 1024d:F2}; managed_heap_delta_mb={managedHeapDeltaMb:F2}; rows_loaded_per_page=50; rows_counted_in_sqlite={size}");
+                var filtered = await client.GetFromJsonAsync<AlertPage>("/api/alerts?ruleCode=ci-failed&fromUtc=2020-01-01T00:00:00Z&toUtc=2099-01-01T00:00:00Z&page=2&pageSize=25", JsonOptions);
+                Assert.Equal(size, filtered!.TotalCount);
+                Assert.Equal(25, filtered.Items.Count);
+            }
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Cached_pull_request_current_sha_failure_stale_checkpoint_and_offline_connectors_trigger_locally()
+    {
+        var root = TestingSqliteDatabase.CreateRoot("dcc-alerts-local-caches");
+        var now = DateTimeOffset.UtcNow;
+        try
+        {
+            using var factory = new AlertsFactory(Path.Combine(root, "alerts.db"));
+            using var client = factory.CreateClient();
+            await using (var scope = factory.Services.CreateAsyncScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<ControlCenterDbContext>();
+                var project = new Project { Name = "Synthetic alert project" };
+                var localRepository = new Repository { Project = project, Path = Path.Combine(root, "repo") };
+                var connected = new GitHubInstallation { Name = "Synthetic connected", AppId = 1, InstallationId = 1, State = GitHubConnectionState.Connected, LastSuccessfulSyncAtUtc = now };
+                var ghRepo = new GitHubRepository { GitHubId = 987654, Installation = connected, OwnerLogin = "synthetic", Name = "repo", FullName = "synthetic/repo", IsPrivate = true, SyncedAtUtc = now };
+                ghRepo.LocalLinks.Add(new RepositoryGitHubLink { Repository = localRepository, IsManuallyConfirmed = true, LinkedAtUtc = now });
+                ghRepo.Items.Add(new GitHubItem { Id = 99001, Kind = GitHubItemKind.PullRequest, ExternalKey = "#41", Title = "Old open PR", State = "open", RemoteUpdatedAtUtc = now.AddDays(-8), SyncedAtUtc = now });
+                ghRepo.Items.Add(new GitHubItem { Id = 99002, Kind = GitHubItemKind.CheckRun, ExternalKey = "check-41", Title = "build", State = "failure", Sha = new string('b', 40), RemoteUpdatedAtUtc = now.AddMinutes(-2), SyncedAtUtc = now });
+                var offline = new GitHubInstallation { Name = "Synthetic offline", AppId = 2, InstallationId = 2, State = GitHubConnectionState.Offline, LastSuccessfulSyncAtUtc = now.AddDays(-2), LastError = "credential=synthetic-secret" };
+                var stale = new GitHubInstallation { Name = "Synthetic stale cache", AppId = 3, InstallationId = 3, State = GitHubConnectionState.Connected, LastSuccessfulSyncAtUtc = now.AddDays(-2) };
+                var staleRepo = new GitHubRepository { GitHubId = 987655, Installation = stale, OwnerLogin = "synthetic", Name = "old-cache", FullName = "synthetic/old-cache", IsPrivate = true, SyncedAtUtc = now.AddDays(-2) };
+                var session = new WorkSession { Project = project, ProjectNameSnapshot = project.Name, Title = "Old Codex session", StartedAtUtc = now.AddDays(-12), UpdatedAtUtc = now.AddDays(-10) };
+                var checkpoint = new Checkpoint { WorkSession = session, Sequence = 1, IdempotencyKey = "synthetic-checkpoint" };
+                checkpoint.Revisions.Add(new CheckpointRevision { Checkpoint = checkpoint, Revision = 1, Title = "Old checkpoint", Summary = "Synthetic stale context", ContentMarkdown = "Local synthetic data", PayloadHash = new string('C', 64), CreatedAtUtc = now.AddDays(-10) });
+                db.AddRange(project, localRepository, connected, ghRepo, offline, stale, staleRepo, session, checkpoint);
+                await db.SaveChangesAsync();
+            }
+
+            var evaluation = await client.PostAsync("/api/alerts/evaluate?fullReconciliation=true", null);
+            evaluation.EnsureSuccessStatusCode();
+            var page = await client.GetFromJsonAsync<AlertPage>("/api/alerts?state=Active&page=1&pageSize=100", JsonOptions);
+            Assert.Contains(page!.Items, x => x.RuleCode == "pr-inactive" && x.SourceKey.Contains("#41", StringComparison.Ordinal));
+            Assert.Contains(page.Items, x => x.RuleCode == "ci-failed" && x.ScopeKey.Contains(new string('b', 40), StringComparison.Ordinal));
+            Assert.Contains(page.Items, x => x.RuleCode == "checkpoint-stale");
+            Assert.Contains(page.Items, x => x.RuleCode == "connector-stale");
+            var coverageJson = await client.GetStringAsync("/api/dashboard/projects");
+            Assert.DoesNotContain("synthetic-secret", coverageJson, StringComparison.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Explicit_rollout_and_exact_sql_revision_alerts_are_evaluated_without_inference()
+    {
+        var root = TestingSqliteDatabase.CreateRoot("dcc-alerts-release-sql");
+        var dbPath = Path.Combine(root, "alerts.db");
+        var now = DateTimeOffset.UtcNow;
+        try
+        {
+            using var factory = new AlertsFactory(dbPath);
+            using var client = factory.CreateClient();
+            await using (var scope = factory.Services.CreateAsyncScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<ControlCenterDbContext>();
+                var project = new Project { Name = "Synthetic delivery project" };
+                var qa = new EnvironmentConfiguration { Project = project, Name = "QA", Code = "QA", SortOrder = 1 };
+                var uat = new EnvironmentConfiguration { Project = project, Name = "UAT", Code = "UAT", SortOrder = 2 };
+                var components = Enumerable.Range(1, 3).Select(i => new ProjectComponent { Project = project, Name = $"Component {i}", Kind = ProjectComponentKind.Api }).ToArray();
+                var release = new Release { Project = project, Name = "1.0-cert", Status = ReleaseStatus.Active, CreationIdempotencyKey = "synthetic-release", CreationPayloadHash = new string('D', 64) };
+                var previousRelease = new Release { Project = project, Name = "0.9-cert", Status = ReleaseStatus.Active, CreationIdempotencyKey = "synthetic-previous-release", CreationPayloadHash = new string('6', 64) };
+                var inclusions = components.Select(c => new ReleaseComponent { Release = release, ProjectComponent = c, ComponentNameSnapshot = c.Name, ComponentKindSnapshot = c.Kind }).ToArray();
+                var policy = new ReleaseRolloutPolicy { Release = release, Environment = qa, TargetAtUtc = now.AddDays(-2), GracePeriodMinutes = 0, IsActive = true };
+                foreach (var inclusion in inclusions) policy.RequiredComponents.Add(new ReleaseRolloutComponent { ReleaseComponent = inclusion });
+
+                var failed = new DeploymentAttempt { ReleaseComponent = inclusions[0], Environment = qa, ReleaseNameSnapshot = release.Name, ComponentNameSnapshot = inclusions[0].ComponentNameSnapshot,
+                    EnvironmentNameSnapshot = qa.Name, CreationIdempotencyKey = "synthetic-failed", CreationPayloadHash = new string('E', 64), ResponsiblePerson = "synthetic", DeclaredStatus = DeploymentDeclaredStatus.Failed, CreatedAtUtc = now.AddDays(-1), EndedAtUtc = now.AddDays(-1) };
+                var unverified = new DeploymentAttempt { ReleaseComponent = inclusions[1], Environment = qa, ReleaseNameSnapshot = release.Name, ComponentNameSnapshot = inclusions[1].ComponentNameSnapshot,
+                    EnvironmentNameSnapshot = qa.Name, CreationIdempotencyKey = "synthetic-unverified", CreationPayloadHash = new string('F', 64), ResponsiblePerson = "synthetic", DeclaredStatus = DeploymentDeclaredStatus.Succeeded, ArtifactVersion = "qa-1", CreatedAtUtc = now.AddDays(-2), EndedAtUtc = now.AddDays(-2) };
+                var differentUat = new DeploymentAttempt { ReleaseComponent = inclusions[1], Environment = uat, ReleaseNameSnapshot = release.Name, ComponentNameSnapshot = inclusions[1].ComponentNameSnapshot,
+                    EnvironmentNameSnapshot = uat.Name, CreationIdempotencyKey = "synthetic-uat", CreationPayloadHash = new string('1', 64), ResponsiblePerson = "synthetic", DeclaredStatus = DeploymentDeclaredStatus.Succeeded, ArtifactVersion = "uat-1", CreatedAtUtc = now.AddDays(-1), EndedAtUtc = now.AddDays(-1) };
+                var scripts = new[] { "pending", "failed", "skipped" }.Select((key, index) => new SqlScript { Project = project, ProjectComponent = components[2], ScriptKey = $"synthetic-{key}", Name = $"{key}.sql", CreationIdempotencyKey = $"create-{key}", CreationPayloadHash = new string((char)('A' + index), 64) }).ToArray();
+                var revisions = scripts.Select((script, index) => new SqlScriptRevision { SqlScript = script, Sha256 = new string((char)('a' + index), 64), ByteLength = 4, EncodingName = "utf-8", SourcePathSnapshot = $"sql/{script.Name}" }).ToArray();
+                var pendingRevision = new SqlScriptRevision { SqlScript = scripts[0], Sha256 = new string('f', 64), ByteLength = 5, EncodingName = "utf-8", SourcePathSnapshot = "sql/pending.sql" };
+                var previousInclusion = new ReleaseSqlScript { Release = previousRelease, SqlScript = scripts[0], SqlScriptRevision = revisions[0], ProjectComponent = components[2],
+                    ScriptNameSnapshot = scripts[0].Name, SourcePathSnapshot = "sql/pending.sql", Sha256Snapshot = revisions[0].Sha256, Order = 1,
+                    CreationIdempotencyKey = "include-previous", CreationPayloadHash = new string('7', 64) };
+                var inclusionsSql = scripts.Select((script, index) => new ReleaseSqlScript { Release = release, SqlScript = script, SqlScriptRevision = index == 0 ? pendingRevision : revisions[index], ProjectComponent = components[2],
+                    ScriptNameSnapshot = script.Name, SourcePathSnapshot = $"sql/{script.Name}", Sha256Snapshot = index == 0 ? pendingRevision.Sha256 : revisions[index].Sha256, Order = index + 1,
+                    CreationIdempotencyKey = $"include-{index}", CreationPayloadHash = new string((char)('1' + index), 64) }).ToArray();
+                var previousSuccess = new SqlScriptExecution { ReleaseSqlScript = previousInclusion, Environment = qa, IdempotencyKey = "exec-previous-success", PayloadHash = new string('8', 64), Actor = "synthetic", Sequence = 1, CapturedAtUtc = now.AddDays(-1) };
+                previousSuccess.Events.Add(new SqlScriptExecutionEvent { SqlScriptExecution = previousSuccess, IdempotencyKey = "event-previous-success", PayloadHash = new string('9', 64), State = SqlScriptExecutionState.Succeeded, Actor = "synthetic", Sequence = 1, DeclaredAtUtc = now.AddDays(-1), CapturedAtUtc = now.AddDays(-1) });
+                var failedExecution = new SqlScriptExecution { ReleaseSqlScript = inclusionsSql[1], Environment = qa, IdempotencyKey = "exec-failed", PayloadHash = new string('2', 64), Actor = "synthetic", Sequence = 1, CapturedAtUtc = now.AddDays(-1) };
+                failedExecution.Events.Add(new SqlScriptExecutionEvent { SqlScriptExecution = failedExecution, IdempotencyKey = "event-failed", PayloadHash = new string('3', 64), State = SqlScriptExecutionState.Failed, Actor = "synthetic", Sequence = 1, DeclaredAtUtc = now.AddDays(-1), CapturedAtUtc = now.AddDays(-1) });
+                var skippedExecution = new SqlScriptExecution { ReleaseSqlScript = inclusionsSql[2], Environment = qa, IdempotencyKey = "exec-skipped", PayloadHash = new string('4', 64), Actor = "synthetic", Sequence = 1, CapturedAtUtc = now.AddDays(-1) };
+                skippedExecution.Events.Add(new SqlScriptExecutionEvent { SqlScriptExecution = skippedExecution, IdempotencyKey = "event-skipped", PayloadHash = new string('5', 64), State = SqlScriptExecutionState.Skipped, Actor = "synthetic", Justification = "Not required in QA", Sequence = 1, DeclaredAtUtc = now.AddDays(-1), CapturedAtUtc = now.AddDays(-1) });
+                db.AddRange(project, qa, uat); db.ProjectComponents.AddRange(components); db.Releases.AddRange(release, previousRelease); db.ReleaseRolloutPolicies.Add(policy);
+                db.DeploymentAttempts.AddRange(failed, unverified, differentUat); db.SqlScripts.AddRange(scripts); db.SqlScriptRevisions.AddRange(revisions);
+                db.SqlScriptRevisions.Add(pendingRevision); db.ReleaseSqlScripts.AddRange(inclusionsSql); db.ReleaseSqlScripts.Add(previousInclusion);
+                db.SqlScriptExecutions.AddRange(previousSuccess, failedExecution, skippedExecution);
+                await db.SaveChangesAsync();
+            }
+            var evaluate = await client.PostAsync("/api/alerts/evaluate?fullReconciliation=true", null);
+            evaluate.EnsureSuccessStatusCode();
+            var alerts = await client.GetFromJsonAsync<AlertPage>("/api/alerts?state=Active&pageSize=100", JsonOptions);
+            Assert.Contains(alerts!.Items, x => x.RuleCode == "release-partial");
+            Assert.Contains(alerts.Items, x => x.RuleCode == "deployment-failed");
+            Assert.Contains(alerts.Items, x => x.RuleCode == "deployment-unverified");
+            Assert.Contains(alerts.Items, x => x.RuleCode == "sql-pending" && x.Title.Contains("pending.sql", StringComparison.Ordinal));
+            Assert.Contains(alerts.Items, x => x.RuleCode == "sql-failed" && x.Title.Contains("failed.sql", StringComparison.Ordinal));
+            Assert.DoesNotContain(alerts.Items, x => x.RuleCode.StartsWith("sql-", StringComparison.Ordinal) && x.Title.Contains("skipped.sql", StringComparison.Ordinal));
+            Assert.DoesNotContain(alerts.Items, x => x.RuleCode == "environment-mismatch");
+            var persistedAlert = alerts.Items.First(x => x.RuleCode == "sql-failed");
+            (await client.PostAsJsonAsync($"/api/alerts/{persistedAlert.Id}/acknowledgement", new AcknowledgeAlertInput("certifier", "persist across restart", "persist-ack"), JsonOptions)).EnsureSuccessStatusCode();
+            var policyCount = (await client.GetFromJsonAsync<AlertRolloutPolicyView[]>($"/api/alert-rollout-policies?projectId={persistedAlert.ProjectId}", JsonOptions))!.Length;
+            Assert.Equal(1, policyCount);
+            client.Dispose(); factory.Dispose(); Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+
+            using var restarted = new AlertsFactory(dbPath);
+            using var recoveredClient = restarted.CreateClient();
+            var recoveredAlert = await recoveredClient.GetFromJsonAsync<AlertView>($"/api/alerts/{persistedAlert.Id}", JsonOptions);
+            Assert.Equal(AlertState.Acknowledged, recoveredAlert!.State);
+            Assert.Contains(recoveredAlert.Events, x => x.Kind == AlertEventKind.Triggered);
+            Assert.Contains(recoveredAlert.Events, x => x.Kind == AlertEventKind.Acknowledged);
+            Assert.Equal(policyCount, (await recoveredClient.GetFromJsonAsync<AlertRolloutPolicyView[]>($"/api/alert-rollout-policies?projectId={persistedAlert.ProjectId}", JsonOptions))!.Length);
         }
         finally
         {

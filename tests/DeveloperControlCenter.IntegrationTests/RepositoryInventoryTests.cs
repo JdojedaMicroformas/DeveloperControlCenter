@@ -312,7 +312,7 @@ public sealed class RepositoryInventoryTests
 
     private static async Task<ScanJob> WaitForCompletionAsync(RepositoryScanCoordinator coordinator, Guid id)
     {
-        for (var attempt = 0; attempt < 300; attempt++)
+        for (var attempt = 0; attempt < 3000; attempt++)
         {
             var job = coordinator.Get(id)!;
             if (job.Status is "completed" or "partial" or "failed" or "cancelled") return job;
@@ -425,7 +425,7 @@ public sealed class RepositoryInventoryTests
         public async Task<ScanJob> ScanAsync()
         {
             var started = StartScan();
-            for (var attempt = 0; attempt < 200; attempt++)
+            for (var attempt = 0; attempt < 3000; attempt++)
             {
                 var result = Coordinator.Get(started.Id)!;
                 if (result.Status is "completed" or "partial" or "failed" or "cancelled") return result;

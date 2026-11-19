@@ -9,6 +9,9 @@ using DeveloperControlCenter.Infrastructure.GitHub;
 using System.Text.Json.Serialization;
 
 var builder = WebApplication.CreateBuilder(args);
+// DCC runs as a local process; keep diagnostics in its console instead of requiring Windows Event Log write access.
+builder.Logging.ClearProviders();
+builder.Logging.AddConsole();
 builder.Services.ConfigureHttpJsonOptions(options => options.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
 builder.Services.AddOpenApi();
 builder.Services.AddDbContextFactory<ControlCenterDbContext>(options =>

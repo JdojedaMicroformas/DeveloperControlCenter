@@ -35,8 +35,10 @@ La certificación se ejecutó sobre la base SQLite local `src/DeveloperControlCe
 - **Persistencia:** tras reiniciar el proceso, SQLite conservó la instalación, 1 repositorio y los 4 elementos. Una nueva prueba de acceso y sincronización terminó correctamente.
 - **Offline:** una ejecución aislada simuló la caída del proxy de salida sin cambiar ajustes globales. La sincronización respondió 503, la conexión quedó Offline, y las lecturas locales devolvieron el mismo repositorio y los mismos 4 elementos marcados como desactualizados. No se borró caché.
 - **Restablecimiento:** después de la prueba offline, una nueva sincronización real dejó la conexión Connected, 1 repositorio/4 elementos y cero elementos desactualizados.
-- **Logs:** se revisó la salida capturada de la API. No apareció PEM, token de instalación ni credencial. El primer intento dentro del sandbox dejó una excepción de transporte que mostraba el proxy inaccesible pero no contenía credenciales; se corrigió para responder con estado offline redactado. Los logs normales de la integración no registran headers ni cuerpos de GitHub.
+- **Logs:** se revisó la salida capturada de la API. No apareció PEM, token de instalación ni credencial. El primer intento dentro del sandbox dejó una excepción de transporte que mostraba el proxy inaccesible pero no contenía credenciales; se corrigió para responder con estado offline redactado. El API local registra a consola, sin depender de permisos de escritura del Windows Event Log; los logs normales no registran headers ni cuerpos de GitHub.
 - **Escrituras remotas:** el tráfico de sincronización observado se realizó como lecturas; la única petición `POST` remota de la implementación es para emitir el Installation access token. No se modificaron permisos, repositorios, PRs ni workflows.
+
+La suite también reveló un límite de espera del harness de escaneo de inventario demasiado corto para máquinas lentas; se amplió a 60 segundos y la prueba de worktrees y la suite completa pasaron.
 
 ### Pendiente para certificación completa
 

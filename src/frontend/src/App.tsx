@@ -4,16 +4,18 @@ import { InventoryPage } from './features/inventory/InventoryPage'
 import { WorkSessionsPage } from './features/work-sessions/WorkSessionsPage'
 import { JiraPage } from './features/jira/JiraPage'
 import { GitHubPage } from './features/github/GitHubPage'
+import { DeploymentsPage } from './features/deployments/DeploymentsPage'
 
-type Section = 'overview' | 'inventory' | 'sessions' | 'jira' | 'github'
+type Section = 'overview' | 'inventory' | 'sessions' | 'jira' | 'github' | 'deployments'
 const navigation: { section: Section; label: string; icon: string }[] = [
   { section: 'overview', label: 'Overview', icon: '⌂' },
   { section: 'inventory', label: 'Projects & repositories', icon: '▦' },
   { section: 'sessions', label: 'Codex sessions', icon: '◷' },
   { section: 'jira', label: 'Jira tasks', icon: '↗' },
   { section: 'github', label: 'GitHub', icon: '⑂' },
+  { section: 'deployments', label: 'Deployments', icon: '⇢' },
 ]
-const modules = ['SQL changes', 'Deployments']
+const modules = ['SQL changes']
 
 function App() {
   const [section, setSection] = useState<Section>('overview')
@@ -41,6 +43,7 @@ function SectionContent({ section, onNavigate }: { section: Section; onNavigate:
   if (section === 'sessions') return <WorkSessionsPage />
   if (section === 'jira') return <JiraPage />
   if (section === 'github') return <GitHubPage />
+  if (section === 'deployments') return <DeploymentsPage />
   return <OverviewPage onManageInventory={() => onNavigate('inventory')} />
 }
 

@@ -91,6 +91,310 @@ namespace DeveloperControlCenter.Infrastructure.Persistence.Migrations
                     b.ToTable("CheckpointRevisions");
                 });
 
+            modelBuilder.Entity("DeveloperControlCenter.Domain.DeploymentAttempt", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ArtifactHashSha256")
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ArtifactIdentifier")
+                        .HasMaxLength(500)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ArtifactVersion")
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ComponentNameSnapshot")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("CreationIdempotencyKey")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("CreationPayloadHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("DeclaredStatus")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTimeOffset?>("EndedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("EnvironmentId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("EnvironmentNameSnapshot")
+                        .IsRequired()
+                        .HasMaxLength(120)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Kind")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Notes")
+                        .HasMaxLength(2000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("ReleaseComponentId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ReleaseNameSnapshot")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ResponsiblePerson")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid?>("RollbackSourceDeploymentId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SourceCommitSha")
+                        .HasMaxLength(128)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset?>("StartedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CreationIdempotencyKey")
+                        .IsUnique();
+
+                    b.HasIndex("EnvironmentId");
+
+                    b.HasIndex("RollbackSourceDeploymentId");
+
+                    b.HasIndex("ReleaseComponentId", "EnvironmentId", "CreatedAtUtc");
+
+                    b.ToTable("DeploymentAttempts");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.DeploymentEvent", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Actor")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("DeclaredStatus")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<Guid>("DeploymentId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("IdempotencyKey")
+                        .IsRequired()
+                        .HasMaxLength(110)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Kind")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Message")
+                        .HasMaxLength(2000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("OccurredAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("PayloadHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("DeploymentId", "IdempotencyKey")
+                        .IsUnique();
+
+                    b.ToTable("DeploymentEvents");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.DeploymentEvidence", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("AddedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("AddedBy")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("DeploymentId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("IdempotencyKey")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Kind")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Label")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("PayloadHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("RelativePath")
+                        .HasMaxLength(1024)
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid?>("RepositoryId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Value")
+                        .HasMaxLength(2048)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("RepositoryId");
+
+                    b.HasIndex("DeploymentId", "IdempotencyKey")
+                        .IsUnique();
+
+                    b.ToTable("DeploymentEvidence");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.DeploymentVerification", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("DeploymentId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("IdempotencyKey")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Kind")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Notes")
+                        .HasMaxLength(2000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ObservedArtifactHashSha256")
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ObservedArtifactIdentifier")
+                        .HasMaxLength(500)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ObservedArtifactVersion")
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Outcome")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("PayloadHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("VerifiedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("VerifiedBy")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("DeploymentId", "IdempotencyKey")
+                        .IsUnique();
+
+                    b.ToTable("DeploymentVerifications");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.DeploymentVerificationEvidence", b =>
+                {
+                    b.Property<Guid>("VerificationId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("EvidenceId")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("VerificationId", "EvidenceId");
+
+                    b.HasIndex("EvidenceId");
+
+                    b.ToTable("DeploymentVerificationEvidence");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.EnvironmentConfiguration", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Code")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("TEXT")
+                        .UseCollation("NOCASE");
+
+                    b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(120)
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("SortOrder")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ProjectId", "Code")
+                        .IsUnique();
+
+                    b.ToTable("DeploymentEnvironments");
+                });
+
             modelBuilder.Entity("DeveloperControlCenter.Domain.GitHubInstallation", b =>
                 {
                     b.Property<Guid>("Id")
@@ -503,6 +807,59 @@ namespace DeveloperControlCenter.Infrastructure.Persistence.Migrations
                     b.ToTable("Projects");
                 });
 
+            modelBuilder.Entity("DeveloperControlCenter.Domain.ProjectComponent", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Description")
+                        .HasMaxLength(1000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Kind")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ProjectId", "Name")
+                        .IsUnique();
+
+                    b.ToTable("ProjectComponents");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.ProjectComponentRepository", b =>
+                {
+                    b.Property<Guid>("ComponentId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("RepositoryId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("LinkedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("ComponentId", "RepositoryId");
+
+                    b.HasIndex("RepositoryId");
+
+                    b.ToTable("ProjectComponentRepositories");
+                });
+
             modelBuilder.Entity("DeveloperControlCenter.Domain.ProjectJiraIssue", b =>
                 {
                     b.Property<Guid>("ProjectId")
@@ -534,6 +891,188 @@ namespace DeveloperControlCenter.Infrastructure.Persistence.Migrations
                     b.HasIndex("JiraProjectId");
 
                     b.ToTable("ProjectJiraProjects");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.Release", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset?>("ClosedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("CreationIdempotencyKey")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("CreationPayloadHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Description")
+                        .HasMaxLength(2000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTimeOffset>("UpdatedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CreationIdempotencyKey")
+                        .IsUnique();
+
+                    b.HasIndex("ProjectId", "CreatedAtUtc");
+
+                    b.ToTable("Releases");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.ReleaseComponent", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ArtifactHashSha256")
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ArtifactIdentifier")
+                        .HasMaxLength(500)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ArtifactVersion")
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("ComponentKindSnapshot")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("ComponentNameSnapshot")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("ProjectComponentId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("ReleaseId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SourceCommitSha")
+                        .HasMaxLength(128)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ProjectComponentId");
+
+                    b.HasIndex("ReleaseId", "ProjectComponentId")
+                        .IsUnique();
+
+                    b.ToTable("ReleaseComponents");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.ReleaseComponentGitHubItem", b =>
+                {
+                    b.Property<Guid>("ReleaseComponentId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("GitHubItemId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("ExternalKeySnapshot")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("LinkedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("ReleaseComponentId", "GitHubItemId");
+
+                    b.HasIndex("GitHubItemId");
+
+                    b.ToTable("ReleaseComponentGitHubItems");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.ReleaseComponentJiraIssue", b =>
+                {
+                    b.Property<Guid>("ReleaseComponentId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("JiraIssueId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("IssueKeySnapshot")
+                        .HasMaxLength(80)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("LinkedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("ReleaseComponentId", "JiraIssueId");
+
+                    b.HasIndex("JiraIssueId");
+
+                    b.ToTable("ReleaseComponentJiraIssues");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.ReleaseEvent", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Actor")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("IdempotencyKey")
+                        .IsRequired()
+                        .HasMaxLength(110)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("NewStatus")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTimeOffset>("OccurredAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("PayloadHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("PreviousStatus")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<Guid>("ReleaseId")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ReleaseId", "IdempotencyKey")
+                        .IsUnique();
+
+                    b.ToTable("ReleaseEvents");
                 });
 
             modelBuilder.Entity("DeveloperControlCenter.Domain.Repository", b =>
@@ -923,6 +1462,102 @@ namespace DeveloperControlCenter.Infrastructure.Persistence.Migrations
                     b.Navigation("Checkpoint");
                 });
 
+            modelBuilder.Entity("DeveloperControlCenter.Domain.DeploymentAttempt", b =>
+                {
+                    b.HasOne("DeveloperControlCenter.Domain.EnvironmentConfiguration", "Environment")
+                        .WithMany()
+                        .HasForeignKey("EnvironmentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("DeveloperControlCenter.Domain.ReleaseComponent", "ReleaseComponent")
+                        .WithMany()
+                        .HasForeignKey("ReleaseComponentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("DeveloperControlCenter.Domain.DeploymentAttempt", "RollbackSourceDeployment")
+                        .WithMany()
+                        .HasForeignKey("RollbackSourceDeploymentId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("Environment");
+
+                    b.Navigation("ReleaseComponent");
+
+                    b.Navigation("RollbackSourceDeployment");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.DeploymentEvent", b =>
+                {
+                    b.HasOne("DeveloperControlCenter.Domain.DeploymentAttempt", "Deployment")
+                        .WithMany("Events")
+                        .HasForeignKey("DeploymentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Deployment");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.DeploymentEvidence", b =>
+                {
+                    b.HasOne("DeveloperControlCenter.Domain.DeploymentAttempt", "Deployment")
+                        .WithMany("Evidence")
+                        .HasForeignKey("DeploymentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("DeveloperControlCenter.Domain.Repository", "Repository")
+                        .WithMany()
+                        .HasForeignKey("RepositoryId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("Deployment");
+
+                    b.Navigation("Repository");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.DeploymentVerification", b =>
+                {
+                    b.HasOne("DeveloperControlCenter.Domain.DeploymentAttempt", "Deployment")
+                        .WithMany("Verifications")
+                        .HasForeignKey("DeploymentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Deployment");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.DeploymentVerificationEvidence", b =>
+                {
+                    b.HasOne("DeveloperControlCenter.Domain.DeploymentEvidence", "Evidence")
+                        .WithMany()
+                        .HasForeignKey("EvidenceId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("DeveloperControlCenter.Domain.DeploymentVerification", "Verification")
+                        .WithMany("Evidence")
+                        .HasForeignKey("VerificationId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Evidence");
+
+                    b.Navigation("Verification");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.EnvironmentConfiguration", b =>
+                {
+                    b.HasOne("DeveloperControlCenter.Domain.Project", "Project")
+                        .WithMany()
+                        .HasForeignKey("ProjectId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Project");
+                });
+
             modelBuilder.Entity("DeveloperControlCenter.Domain.GitHubItem", b =>
                 {
                     b.HasOne("DeveloperControlCenter.Domain.GitHubRepository", "GitHubRepository")
@@ -993,6 +1628,36 @@ namespace DeveloperControlCenter.Infrastructure.Persistence.Migrations
                     b.Navigation("JiraInstance");
                 });
 
+            modelBuilder.Entity("DeveloperControlCenter.Domain.ProjectComponent", b =>
+                {
+                    b.HasOne("DeveloperControlCenter.Domain.Project", "Project")
+                        .WithMany()
+                        .HasForeignKey("ProjectId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Project");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.ProjectComponentRepository", b =>
+                {
+                    b.HasOne("DeveloperControlCenter.Domain.ProjectComponent", "Component")
+                        .WithMany("Repositories")
+                        .HasForeignKey("ComponentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("DeveloperControlCenter.Domain.Repository", "Repository")
+                        .WithMany()
+                        .HasForeignKey("RepositoryId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Component");
+
+                    b.Navigation("Repository");
+                });
+
             modelBuilder.Entity("DeveloperControlCenter.Domain.ProjectJiraIssue", b =>
                 {
                     b.HasOne("DeveloperControlCenter.Domain.JiraIssue", "JiraIssue")
@@ -1029,6 +1694,85 @@ namespace DeveloperControlCenter.Infrastructure.Persistence.Migrations
                     b.Navigation("JiraProject");
 
                     b.Navigation("Project");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.Release", b =>
+                {
+                    b.HasOne("DeveloperControlCenter.Domain.Project", "Project")
+                        .WithMany()
+                        .HasForeignKey("ProjectId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Project");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.ReleaseComponent", b =>
+                {
+                    b.HasOne("DeveloperControlCenter.Domain.ProjectComponent", "ProjectComponent")
+                        .WithMany()
+                        .HasForeignKey("ProjectComponentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("DeveloperControlCenter.Domain.Release", "Release")
+                        .WithMany("Components")
+                        .HasForeignKey("ReleaseId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("ProjectComponent");
+
+                    b.Navigation("Release");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.ReleaseComponentGitHubItem", b =>
+                {
+                    b.HasOne("DeveloperControlCenter.Domain.GitHubItem", "GitHubItem")
+                        .WithMany()
+                        .HasForeignKey("GitHubItemId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("DeveloperControlCenter.Domain.ReleaseComponent", "ReleaseComponent")
+                        .WithMany("GitHubItems")
+                        .HasForeignKey("ReleaseComponentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("GitHubItem");
+
+                    b.Navigation("ReleaseComponent");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.ReleaseComponentJiraIssue", b =>
+                {
+                    b.HasOne("DeveloperControlCenter.Domain.JiraIssue", "JiraIssue")
+                        .WithMany()
+                        .HasForeignKey("JiraIssueId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("DeveloperControlCenter.Domain.ReleaseComponent", "ReleaseComponent")
+                        .WithMany("JiraIssues")
+                        .HasForeignKey("ReleaseComponentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("JiraIssue");
+
+                    b.Navigation("ReleaseComponent");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.ReleaseEvent", b =>
+                {
+                    b.HasOne("DeveloperControlCenter.Domain.Release", "Release")
+                        .WithMany("Events")
+                        .HasForeignKey("ReleaseId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Release");
                 });
 
             modelBuilder.Entity("DeveloperControlCenter.Domain.Repository", b =>
@@ -1201,6 +1945,20 @@ namespace DeveloperControlCenter.Infrastructure.Persistence.Migrations
                     b.Navigation("PendingItems");
                 });
 
+            modelBuilder.Entity("DeveloperControlCenter.Domain.DeploymentAttempt", b =>
+                {
+                    b.Navigation("Events");
+
+                    b.Navigation("Evidence");
+
+                    b.Navigation("Verifications");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.DeploymentVerification", b =>
+                {
+                    b.Navigation("Evidence");
+                });
+
             modelBuilder.Entity("DeveloperControlCenter.Domain.GitHubInstallation", b =>
                 {
                     b.Navigation("Repositories");
@@ -1237,6 +1995,25 @@ namespace DeveloperControlCenter.Infrastructure.Persistence.Migrations
             modelBuilder.Entity("DeveloperControlCenter.Domain.Project", b =>
                 {
                     b.Navigation("Repositories");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.ProjectComponent", b =>
+                {
+                    b.Navigation("Repositories");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.Release", b =>
+                {
+                    b.Navigation("Components");
+
+                    b.Navigation("Events");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.ReleaseComponent", b =>
+                {
+                    b.Navigation("GitHubItems");
+
+                    b.Navigation("JiraIssues");
                 });
 
             modelBuilder.Entity("DeveloperControlCenter.Domain.Repository", b =>

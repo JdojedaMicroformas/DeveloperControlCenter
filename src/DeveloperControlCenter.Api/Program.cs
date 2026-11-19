@@ -6,6 +6,8 @@ using DeveloperControlCenter.Application.Jira;
 using DeveloperControlCenter.Infrastructure.Jira;
 using DeveloperControlCenter.Application.GitHub;
 using DeveloperControlCenter.Infrastructure.GitHub;
+using DeveloperControlCenter.Application.Deployments;
+using DeveloperControlCenter.Infrastructure.Deployments;
 using System.Text.Json.Serialization;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -29,6 +31,7 @@ builder.Services.AddHostedService<JiraSyncScheduler>();
 builder.Services.AddSingleton<IGitHubPrivateKeyStore, WindowsGitHubPrivateKeyStore>();
 builder.Services.AddSingleton<IGitHubRemoteClientFactory, GitHubRemoteClientFactory>();
 builder.Services.AddScoped<IGitHubApplicationService, GitHubApplicationService>();
+builder.Services.AddScoped<IDeploymentService, EfDeploymentService>();
 
 var app = builder.Build();
 await using (var scope = app.Services.CreateAsyncScope())
@@ -50,6 +53,7 @@ app.MapInventoryEndpoints();
 app.MapWorkSessionEndpoints();
 app.MapJiraEndpoints();
 app.MapGitHubEndpoints();
+app.MapDeploymentEndpoints();
 
 app.Run();
 

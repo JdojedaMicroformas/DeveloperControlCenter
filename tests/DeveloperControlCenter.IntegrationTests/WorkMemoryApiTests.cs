@@ -103,7 +103,8 @@ public sealed class WorkMemoryApiTests
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
-            builder.UseEnvironment("Development"); builder.ConfigureLogging(logging => logging.ClearProviders()); builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?> { ["ConnectionStrings:ControlCenter"] = $"Data Source={path}" }));
+            TestingSqliteDatabase.ConfigureHost(builder, path);
+            builder.ConfigureLogging(logging => logging.ClearProviders());
         }
     }
 }

@@ -39,7 +39,19 @@ npm run build
 npm run lint
 ```
 
-La base por defecto es `developer-control-center.db` en el directorio desde el que se inicia la API y está excluida de Git. La cadena puede sobrescribirse con `ConnectionStrings__ControlCenter`. No guardes secretos en configuración versionada.
+## Bases SQLite y respaldos
+
+La API selecciona la base con un perfil explícito (`Database:Profile`); ya no usa cadenas SQLite libres ni el directorio de trabajo para decidir la base:
+
+- **Desarrollo:** `appsettings.Development.json` selecciona `DevelopmentPath=developer-control-center.db`, anclado al directorio del proyecto API (`src/DeveloperControlCenter.Api`). EF Core aplica migraciones solo a esa base al iniciar con el perfil Development.
+- **Personal:** el perfil Production selecciona `%LOCALAPPDATA%\DeveloperControlCenter\personal.db`. La ruta se puede cambiar únicamente con `Database:PersonalPath` absoluto en configuración local no versionada.
+- **Pruebas:** requieren simultáneamente ambiente `Testing`, `Database:Profile=Testing`, una ruta absoluta y una carpeta exclusiva con sufijo GUID bajo `%TEMP%`. El host rechaza rutas relativas, bases de desarrollo/personales, symlinks y junctions antes de abrir SQLite o migrar.
+
+La suite crea una carpeta temporal nueva por host y desactiva el pooling de conexiones. El proceso de pruebas no recibe una cadena de conexión genérica. La factoría de diseño de EF usa SQLite en memoria, por lo que los comandos de diseño no seleccionan una base persistente por accidente. Nunca configures `Testing` para apuntar a una base personal o de desarrollo.
+
+El host migra al iniciar únicamente la base seleccionada por el perfil validado. No ejecutes certificaciones contra una base existente: para probar migraciones incrementales, crea una copia aislada mediante el backup de SQLite y aplica las migraciones a esa copia. `SqliteDatabaseBackup.CreateConsistentBackupAsync(origen, destinoNuevo)` usa la API online backup de SQLite, incluye transacciones confirmadas que estén en WAL y valida `integrity_check` y `foreign_key_check`. El destino debe ser nuevo. Para restaurar, genera primero otro archivo nuevo desde el backup, valida integridad y referencias, detén la aplicación y cambia la configuración local de ruta de forma deliberada; no sobrescribas en caliente el archivo activo ni copies solo `.db` mientras haya WAL activo.
+
+No guardes secretos en configuración versionada.
 
 ## Migraciones
 

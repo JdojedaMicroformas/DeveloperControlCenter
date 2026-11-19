@@ -18,8 +18,17 @@ builder.Logging.ClearProviders();
 builder.Logging.AddConsole();
 builder.Services.ConfigureHttpJsonOptions(options => options.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
 builder.Services.AddOpenApi();
-builder.Services.AddDbContextFactory<ControlCenterDbContext>(options =>
-    options.UseSqlite(builder.Configuration.GetConnectionString("ControlCenter")));
+builder.Services.AddDbContextFactory<ControlCenterDbContext>((services, options) =>
+{
+    var configuration = services.GetRequiredService<IConfiguration>();
+    var environment = services.GetRequiredService<IHostEnvironment>();
+    var databaseLocation = SqliteDatabasePathResolver.Resolve(
+        configuration["Database:Profile"], environment.EnvironmentName, environment.ContentRootPath,
+        configuration["Database:PersonalPath"], configuration["Database:DevelopmentPath"],
+        configuration["Database:TestingPath"], configuration["Database:TestingRoot"]);
+    options.UseSqlite(databaseLocation.ConnectionString);
+});
+builder.Services.AddHostedService<DatabaseMigrationHostedService>();
 builder.Services.AddSingleton<DeveloperControlCenter.Application.Inventory.IRepositoryDiscovery, RepositoryDiscoveryService>();
 builder.Services.AddSingleton<RepositoryScanCoordinator>();
 builder.Services.AddSingleton<DeveloperControlCenter.Application.Inventory.IRepositoryFolderOpener, LocalRepositoryFolderOpener>();
@@ -38,13 +47,8 @@ builder.Services.AddSingleton<ISqlScriptSourceReader, LocalSqlScriptSourceReader
 builder.Services.AddScoped<ISqlScriptApplicationService, EfSqlScriptApplicationService>();
 
 var app = builder.Build();
-await using (var scope = app.Services.CreateAsyncScope())
-{
-    var database = scope.ServiceProvider.GetRequiredService<ControlCenterDbContext>();
-    await database.Database.MigrateAsync();
-}
 
-if (app.Environment.IsDevelopment())
+if (app.Environment.IsDevelopment() || app.Environment.IsEnvironment("Testing"))
 {
     app.MapOpenApi();
 }

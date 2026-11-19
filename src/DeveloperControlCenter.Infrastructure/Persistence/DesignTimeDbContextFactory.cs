@@ -8,7 +8,8 @@ public sealed class DesignTimeDbContextFactory : IDesignTimeDbContextFactory<Con
     public ControlCenterDbContext CreateDbContext(string[] args)
     {
         var options = new DbContextOptionsBuilder<ControlCenterDbContext>()
-            .UseSqlite("Data Source=developer-control-center.db")
+            // Design-time tooling must never create or migrate a persistent user database.
+            .UseSqlite("Data Source=:memory:")
             .Options;
         return new ControlCenterDbContext(options);
     }

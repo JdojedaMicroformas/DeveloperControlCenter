@@ -8,7 +8,7 @@ Developer Control Center comienza como un monolito modular local. La API ASP.NET
 
 ## Persistencia y ejecución
 
-EF Core gestiona el esquema con migraciones versionadas. La cadena SQLite por defecto apunta a `developer-control-center.db` en el directorio de trabajo local; el archivo se excluye de Git. La API está pensada para ejecutarse como proceso local, sin IIS ni servicios de Windows.
+EF Core gestiona el esquema con migraciones versionadas. SQLite tiene perfiles separados: Development usa un archivo anclado al content root de la API, Personal usa `%LOCALAPPDATA%\DeveloperControlCenter\personal.db` y Testing requiere una ruta absoluta dentro de un directorio temporal exclusivo. Un resolvedor valida ambiente, perfil, canonicalización y reparse points antes de construir la conexión. El host aplica migraciones al iniciar después de completar su configuración. El factory de diseño usa SQLite en memoria. Para respaldos consistentes se usa SQLite online backup, no una copia directa de archivos con WAL activo. Consulta [ADR 0008](../decisions/0008-sqlite-isolation.md) y [guía de SQLite](sqlite-safety.md).
 
 ## Frontend
 

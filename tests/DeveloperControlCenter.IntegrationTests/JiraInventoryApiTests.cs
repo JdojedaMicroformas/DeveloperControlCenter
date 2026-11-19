@@ -90,9 +90,8 @@ public sealed class JiraInventoryApiTests
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
-            builder.UseEnvironment("Development");
+            TestingSqliteDatabase.ConfigureHost(builder, path);
             builder.ConfigureLogging(logging => logging.ClearProviders());
-            builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?> { ["ConnectionStrings:ControlCenter"] = $"Data Source={path}" }));
             builder.ConfigureServices(services =>
             {
                 services.RemoveAll<IJiraCredentialStore>(); services.AddSingleton<IJiraCredentialStore>(credentials);

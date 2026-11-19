@@ -387,10 +387,8 @@ public sealed class SqlScriptApiTests
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
-            builder.UseEnvironment("Development");
+            TestingSqliteDatabase.ConfigureHost(builder, databasePath);
             builder.ConfigureLogging(logging => logging.ClearProviders());
-            builder.ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(new Dictionary<string, string?>
-            { ["ConnectionStrings:ControlCenter"] = $"Data Source={databasePath}" }));
         }
     }
 

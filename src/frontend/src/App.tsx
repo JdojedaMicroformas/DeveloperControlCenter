@@ -6,10 +6,12 @@ import { JiraPage } from './features/jira/JiraPage'
 import { GitHubPage } from './features/github/GitHubPage'
 import { DeploymentsPage } from './features/deployments/DeploymentsPage'
 import { SqlScriptsPage } from './features/sql-scripts/SqlScriptsPage'
+import { AlertsDashboardPage } from './features/alerts/AlertsDashboardPage'
 
-type Section = 'overview' | 'inventory' | 'sessions' | 'jira' | 'github' | 'deployments' | 'sql-scripts'
+type Section = 'overview' | 'alerts' | 'inventory' | 'sessions' | 'jira' | 'github' | 'deployments' | 'sql-scripts'
 const navigation: { section: Section; label: string; icon: string }[] = [
-  { section: 'overview', label: 'Overview', icon: '⌂' },
+  { section: 'overview', label: 'Dashboard', icon: '⌂' },
+  { section: 'alerts', label: 'Alerts', icon: '◉' },
   { section: 'inventory', label: 'Projects & repositories', icon: '▦' },
   { section: 'sessions', label: 'Codex sessions', icon: '◷' },
   { section: 'jira', label: 'Jira tasks', icon: '↗' },
@@ -39,6 +41,8 @@ function App() {
 }
 
 function SectionContent({ section, onNavigate }: { section: Section; onNavigate: (section: Section) => void }) {
+  if (section === 'overview') return <AlertsDashboardPage />
+  if (section === 'alerts') return <AlertsDashboardPage initialView="inbox" />
   if (section === 'inventory') return <InventoryPage />
   if (section === 'sessions') return <WorkSessionsPage />
   if (section === 'jira') return <JiraPage />

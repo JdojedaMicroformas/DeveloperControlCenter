@@ -10,6 +10,8 @@ using DeveloperControlCenter.Application.Deployments;
 using DeveloperControlCenter.Infrastructure.Deployments;
 using DeveloperControlCenter.Application.SqlScripts;
 using DeveloperControlCenter.Infrastructure.SqlScripts;
+using DeveloperControlCenter.Application.Alerts;
+using DeveloperControlCenter.Infrastructure.Alerts;
 using System.Text.Json.Serialization;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -45,6 +47,10 @@ builder.Services.AddScoped<IGitHubApplicationService, GitHubApplicationService>(
 builder.Services.AddScoped<IDeploymentService, EfDeploymentService>();
 builder.Services.AddSingleton<ISqlScriptSourceReader, LocalSqlScriptSourceReader>();
 builder.Services.AddScoped<ISqlScriptApplicationService, EfSqlScriptApplicationService>();
+builder.Services.AddSingleton<EfAlertSnapshotProvider>();
+builder.Services.AddSingleton<AlertEvaluationCoordinator>();
+builder.Services.AddSingleton<IAlertApplicationService, EfAlertApplicationService>();
+builder.Services.AddHostedService<AlertEvaluationScheduler>();
 
 var app = builder.Build();
 
@@ -63,6 +69,7 @@ app.MapJiraEndpoints();
 app.MapGitHubEndpoints();
 app.MapDeploymentEndpoints();
 app.MapSqlScriptEndpoints();
+app.MapAlertEndpoints();
 
 app.Run();
 

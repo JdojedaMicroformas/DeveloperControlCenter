@@ -17,6 +17,394 @@ namespace DeveloperControlCenter.Infrastructure.Persistence.Migrations
 #pragma warning disable 612, 618
             modelBuilder.HasAnnotation("ProductVersion", "10.0.13");
 
+            modelBuilder.Entity("DeveloperControlCenter.Domain.Alert", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset?>("AcknowledgedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("AcknowledgedBy")
+                        .HasMaxLength(160)
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("ConditionIdentityId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Description")
+                        .IsRequired()
+                        .HasMaxLength(2000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("FirstDetectedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("LastDetectedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Occurrence")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("ResolutionReason")
+                        .HasMaxLength(1000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset?>("ResolvedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("RuleRevision")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Severity")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("State")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ConditionIdentityId")
+                        .IsUnique()
+                        .HasFilter("\"State\" IN (0, 1)");
+
+                    b.HasIndex("ConditionIdentityId", "Occurrence")
+                        .IsUnique();
+
+                    b.HasIndex("State", "Severity", "LastDetectedAtUtc");
+
+                    b.ToTable("Alerts");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.AlertConditionIdentity", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("AlertRuleId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("DeduplicationKey")
+                        .IsRequired()
+                        .HasMaxLength(700)
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("IsSuppressedUntilClear")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTimeOffset?>("NextEvaluationAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid?>("ProjectId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ScopeKey")
+                        .IsRequired()
+                        .HasMaxLength(300)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SourceKey")
+                        .IsRequired()
+                        .HasMaxLength(300)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("SourceKind")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTimeOffset?>("SuppressionUntilUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("UpdatedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AlertRuleId");
+
+                    b.HasIndex("DeduplicationKey")
+                        .IsUnique();
+
+                    b.HasIndex("ProjectId");
+
+                    b.ToTable("AlertConditionIdentities");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.AlertEvaluationCursor", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid?>("LastSuccessfulRunId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ScopeKey")
+                        .IsRequired()
+                        .HasMaxLength(400)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SourceCode")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("UpdatedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Watermark")
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("LastSuccessfulRunId");
+
+                    b.HasIndex("SourceCode", "ScopeKey")
+                        .IsUnique();
+
+                    b.ToTable("AlertEvaluationCursors");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.AlertEvaluationRun", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("ClearedCount")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTimeOffset?>("CompletedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("IsFullReconciliation")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("NotApplicableCount")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("SafeError")
+                        .HasMaxLength(500)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("StartedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("TriggeredCount")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("UnknownCount")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("StartedAtUtc");
+
+                    b.ToTable("AlertEvaluationRuns");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.AlertEvent", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Actor")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("AlertId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("EventKey")
+                        .IsRequired()
+                        .HasMaxLength(180)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Kind")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTimeOffset>("OccurredAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("PayloadHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Reason")
+                        .HasMaxLength(1000)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AlertId", "EventKey")
+                        .IsUnique();
+
+                    b.HasIndex("AlertId", "OccurredAtUtc");
+
+                    b.ToTable("AlertEvents");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.AlertRule", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Code")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("TEXT")
+                        .UseCollation("NOCASE");
+
+                    b.Property<int>("CurrentRevision")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Description")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("IsEnabled")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("UpdatedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Code")
+                        .IsUnique();
+
+                    b.ToTable("AlertRules");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.AlertRuleRevision", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("AlertRuleId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ChangedBy")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("GracePeriodMinutes")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("IdempotencyKey")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ParametersJson")
+                        .IsRequired()
+                        .HasMaxLength(4000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("PayloadHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Revision")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Severity")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("ThresholdMinutes")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AlertRuleId", "IdempotencyKey")
+                        .IsUnique();
+
+                    b.HasIndex("AlertRuleId", "Revision")
+                        .IsUnique();
+
+                    b.ToTable("AlertRuleRevisions");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.AlertSuppression", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("ConditionIdentityId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("CreatedBy")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("EndReason")
+                        .HasMaxLength(300)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset?>("EndedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset?>("ExpiresAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("IdempotencyKey")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("PayloadHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ConditionIdentityId")
+                        .IsUnique()
+                        .HasFilter("\"EndedAtUtc\" IS NULL");
+
+                    b.HasIndex("ConditionIdentityId", "IdempotencyKey")
+                        .IsUnique();
+
+                    b.ToTable("AlertSuppressions");
+                });
+
             modelBuilder.Entity("DeveloperControlCenter.Domain.Checkpoint", b =>
                 {
                     b.Property<Guid>("Id")
@@ -807,6 +1195,36 @@ namespace DeveloperControlCenter.Infrastructure.Persistence.Migrations
                     b.ToTable("Projects");
                 });
 
+            modelBuilder.Entity("DeveloperControlCenter.Domain.ProjectAlertRuleOverride", b =>
+                {
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("AlertRuleId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("GracePeriodMinutes")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool?>("IsEnabled")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("Severity")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("ThresholdMinutes")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTimeOffset>("UpdatedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("ProjectId", "AlertRuleId");
+
+                    b.HasIndex("AlertRuleId");
+
+                    b.ToTable("ProjectAlertRuleOverrides");
+                });
+
             modelBuilder.Entity("DeveloperControlCenter.Domain.ProjectComponent", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1073,6 +1491,70 @@ namespace DeveloperControlCenter.Infrastructure.Persistence.Migrations
                         .IsUnique();
 
                     b.ToTable("ReleaseEvents");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.ReleaseRolloutComponent", b =>
+                {
+                    b.Property<Guid>("RolloutPolicyId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("ReleaseComponentId")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("RolloutPolicyId", "ReleaseComponentId");
+
+                    b.HasIndex("ReleaseComponentId");
+
+                    b.ToTable("ReleaseRolloutComponents");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.ReleaseRolloutPolicy", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid?>("CompareAgainstEnvironmentId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("EnvironmentId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("GracePeriodMinutes")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Notes")
+                        .HasMaxLength(1000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("ReleaseId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("RequireArtifactEquality")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTimeOffset>("TargetAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("UpdatedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CompareAgainstEnvironmentId");
+
+                    b.HasIndex("EnvironmentId");
+
+                    b.HasIndex("ReleaseId", "EnvironmentId")
+                        .IsUnique();
+
+                    b.ToTable("ReleaseRolloutPolicies");
                 });
 
             modelBuilder.Entity("DeveloperControlCenter.Domain.ReleaseSqlScript", b =>
@@ -1835,6 +2317,78 @@ namespace DeveloperControlCenter.Infrastructure.Persistence.Migrations
                     b.ToTable("WorkSessionRepositories");
                 });
 
+            modelBuilder.Entity("DeveloperControlCenter.Domain.Alert", b =>
+                {
+                    b.HasOne("DeveloperControlCenter.Domain.AlertConditionIdentity", "ConditionIdentity")
+                        .WithMany("Episodes")
+                        .HasForeignKey("ConditionIdentityId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("ConditionIdentity");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.AlertConditionIdentity", b =>
+                {
+                    b.HasOne("DeveloperControlCenter.Domain.AlertRule", "AlertRule")
+                        .WithMany()
+                        .HasForeignKey("AlertRuleId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("DeveloperControlCenter.Domain.Project", "Project")
+                        .WithMany()
+                        .HasForeignKey("ProjectId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.Navigation("AlertRule");
+
+                    b.Navigation("Project");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.AlertEvaluationCursor", b =>
+                {
+                    b.HasOne("DeveloperControlCenter.Domain.AlertEvaluationRun", "LastSuccessfulRun")
+                        .WithMany("Cursors")
+                        .HasForeignKey("LastSuccessfulRunId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.Navigation("LastSuccessfulRun");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.AlertEvent", b =>
+                {
+                    b.HasOne("DeveloperControlCenter.Domain.Alert", "Alert")
+                        .WithMany("Events")
+                        .HasForeignKey("AlertId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Alert");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.AlertRuleRevision", b =>
+                {
+                    b.HasOne("DeveloperControlCenter.Domain.AlertRule", "AlertRule")
+                        .WithMany("Revisions")
+                        .HasForeignKey("AlertRuleId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("AlertRule");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.AlertSuppression", b =>
+                {
+                    b.HasOne("DeveloperControlCenter.Domain.AlertConditionIdentity", "ConditionIdentity")
+                        .WithMany("Suppressions")
+                        .HasForeignKey("ConditionIdentityId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("ConditionIdentity");
+                });
+
             modelBuilder.Entity("DeveloperControlCenter.Domain.Checkpoint", b =>
                 {
                     b.HasOne("DeveloperControlCenter.Domain.WorkSession", "WorkSession")
@@ -2023,6 +2577,25 @@ namespace DeveloperControlCenter.Infrastructure.Persistence.Migrations
                     b.Navigation("JiraInstance");
                 });
 
+            modelBuilder.Entity("DeveloperControlCenter.Domain.ProjectAlertRuleOverride", b =>
+                {
+                    b.HasOne("DeveloperControlCenter.Domain.AlertRule", "AlertRule")
+                        .WithMany()
+                        .HasForeignKey("AlertRuleId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("DeveloperControlCenter.Domain.Project", "Project")
+                        .WithMany()
+                        .HasForeignKey("ProjectId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("AlertRule");
+
+                    b.Navigation("Project");
+                });
+
             modelBuilder.Entity("DeveloperControlCenter.Domain.ProjectComponent", b =>
                 {
                     b.HasOne("DeveloperControlCenter.Domain.Project", "Project")
@@ -2166,6 +2739,51 @@ namespace DeveloperControlCenter.Infrastructure.Persistence.Migrations
                         .HasForeignKey("ReleaseId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+
+                    b.Navigation("Release");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.ReleaseRolloutComponent", b =>
+                {
+                    b.HasOne("DeveloperControlCenter.Domain.ReleaseComponent", "ReleaseComponent")
+                        .WithMany()
+                        .HasForeignKey("ReleaseComponentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("DeveloperControlCenter.Domain.ReleaseRolloutPolicy", "RolloutPolicy")
+                        .WithMany("RequiredComponents")
+                        .HasForeignKey("RolloutPolicyId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("ReleaseComponent");
+
+                    b.Navigation("RolloutPolicy");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.ReleaseRolloutPolicy", b =>
+                {
+                    b.HasOne("DeveloperControlCenter.Domain.EnvironmentConfiguration", "CompareAgainstEnvironment")
+                        .WithMany()
+                        .HasForeignKey("CompareAgainstEnvironmentId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("DeveloperControlCenter.Domain.EnvironmentConfiguration", "Environment")
+                        .WithMany()
+                        .HasForeignKey("EnvironmentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("DeveloperControlCenter.Domain.Release", "Release")
+                        .WithMany()
+                        .HasForeignKey("ReleaseId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("CompareAgainstEnvironment");
+
+                    b.Navigation("Environment");
 
                     b.Navigation("Release");
                 });
@@ -2482,6 +3100,28 @@ namespace DeveloperControlCenter.Infrastructure.Persistence.Migrations
                     b.Navigation("WorkSession");
                 });
 
+            modelBuilder.Entity("DeveloperControlCenter.Domain.Alert", b =>
+                {
+                    b.Navigation("Events");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.AlertConditionIdentity", b =>
+                {
+                    b.Navigation("Episodes");
+
+                    b.Navigation("Suppressions");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.AlertEvaluationRun", b =>
+                {
+                    b.Navigation("Cursors");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.AlertRule", b =>
+                {
+                    b.Navigation("Revisions");
+                });
+
             modelBuilder.Entity("DeveloperControlCenter.Domain.Checkpoint", b =>
                 {
                     b.Navigation("Revisions");
@@ -2565,6 +3205,11 @@ namespace DeveloperControlCenter.Infrastructure.Persistence.Migrations
                     b.Navigation("GitHubItems");
 
                     b.Navigation("JiraIssues");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.ReleaseRolloutPolicy", b =>
+                {
+                    b.Navigation("RequiredComponents");
                 });
 
             modelBuilder.Entity("DeveloperControlCenter.Domain.ReleaseSqlScript", b =>

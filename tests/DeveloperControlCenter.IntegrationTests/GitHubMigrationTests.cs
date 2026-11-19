@@ -36,7 +36,9 @@ public sealed class GitHubMigrationTests
                 await upgraded.Database.MigrateAsync();
                 await upgraded.Database.OpenConnectionAsync();
                 Assert.Equal("Isolated legacy project", await upgraded.Projects.Where(x => x.Id == projectId).Select(x => x.Name).SingleAsync());
-                Assert.Equal(12, (await upgraded.Database.GetAppliedMigrationsAsync()).Count());
+                var appliedMigrations = (await upgraded.Database.GetAppliedMigrationsAsync()).ToArray();
+                Assert.Equal(upgraded.Database.GetMigrations().Count(), appliedMigrations.Length);
+                Assert.Contains("20261120120000_AlertHistoryAppendOnly", appliedMigrations);
                 await using var integrity = upgraded.Database.GetDbConnection().CreateCommand();
                 integrity.CommandText = "PRAGMA integrity_check;";
                 Assert.Equal("ok", Convert.ToString(await integrity.ExecuteScalarAsync()));

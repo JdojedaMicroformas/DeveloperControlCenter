@@ -68,6 +68,7 @@ public sealed class WorkMemoryApiTests
         var id = (await create.Content.ReadFromJsonAsync<IdResponse>())!.Id;
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"/api/work-sessions/{id}/checkpoints/latest")).StatusCode);
         Assert.Single(await client.GetFromJsonAsync<SessionListItem[]>("/api/work-sessions?status=Open") ?? []);
+        client.Dispose(); factory.Dispose();
         Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); Directory.Delete(folder, true);
     }
 
@@ -87,6 +88,7 @@ public sealed class WorkMemoryApiTests
         var secret = await client.PostAsJsonAsync($"/api/work-sessions/{sessionId}/checkpoints", new { idempotencyKey = "secret", content = Content("bad", "summary", "password=sample-secret-123") });
         Assert.Equal(HttpStatusCode.BadRequest, secret.StatusCode);
         var foreign = await client.PostAsJsonAsync("/api/work-sessions", new { projectId, title = "Denied", repositoryIds = new[] { Guid.NewGuid() }, idempotencyKey = "s2" }); Assert.Equal(HttpStatusCode.Forbidden, foreign.StatusCode);
+        client.Dispose(); factory.Dispose();
         Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); Directory.Delete(folder, true);
     }
 

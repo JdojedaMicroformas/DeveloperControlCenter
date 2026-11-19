@@ -184,8 +184,10 @@ public sealed class EfAlertApplicationService(
         var existing = await db.AlertSuppressions.SingleOrDefaultAsync(x => x.ConditionIdentityId == alert.ConditionIdentityId && x.IdempotencyKey == input.IdempotencyKey, ct);
         if (existing is not null) { if (existing.PayloadHash != hash) throw new AlertConflictException("Idempotency conflict."); return View(alert, now); }
         if (await db.AlertSuppressions.AnyAsync(x => x.ConditionIdentityId == alert.ConditionIdentityId && x.EndedAtUtc == null, ct)) throw new AlertConflictException("Condition already suppressed.");
-        db.AlertSuppressions.Add(new AlertSuppression { ConditionIdentityId = alert.ConditionIdentityId, Reason = reason, CreatedBy = input.Actor.Trim(),
-            IdempotencyKey = input.IdempotencyKey, PayloadHash = hash, CreatedAtUtc = now, ExpiresAtUtc = expires });
+        var suppression = new AlertSuppression { ConditionIdentityId = alert.ConditionIdentityId, Reason = reason, CreatedBy = input.Actor.Trim(),
+            IdempotencyKey = input.IdempotencyKey, PayloadHash = hash, CreatedAtUtc = now, ExpiresAtUtc = expires };
+        alert.ConditionIdentity!.Suppressions.Add(suppression);
+        db.AlertSuppressions.Add(suppression);
         await AddEvent(db, alert.Id, AlertEventKind.Suppressed, $"suppress:{input.IdempotencyKey}", input.Actor, reason, hash, now);
         await db.SaveChangesAsync(ct); return View(alert, now);
     }
@@ -408,7 +410,7 @@ public sealed class EfAlertApplicationService(
     }
 
     private static async Task<Alert> LoadAlert(ControlCenterDbContext db, Guid id, CancellationToken ct) =>
-        await AlertQuery(db).SingleOrDefaultAsync(x => x.Id == id, ct) ?? throw new KeyNotFoundException("Alert not found.");
+        await AlertQuery(db).AsTracking().SingleOrDefaultAsync(x => x.Id == id, ct) ?? throw new KeyNotFoundException("Alert not found.");
     private static async Task<AlertEvent?> ExistingEvent(ControlCenterDbContext db, Guid id, string key, string hash, CancellationToken ct)
     {
         var row = await db.AlertEvents.SingleOrDefaultAsync(x => x.AlertId == id && x.EventKey == key, ct);

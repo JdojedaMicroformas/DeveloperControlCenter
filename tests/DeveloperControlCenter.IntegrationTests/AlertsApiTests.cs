@@ -110,6 +110,17 @@ public sealed class AlertsApiTests
             var active = await client.GetFromJsonAsync<AlertPage>("/api/alerts?state=Active", JsonOptions);
             Assert.Equal(1, active!.TotalCount);
             var occurrenceId = Assert.Single(active.Items).Id;
+            var acknowledgement = new AcknowledgeAlertInput("reviewer", "Reviewed; awaiting source refresh", "acknowledge-once");
+            var ackResponse = await client.PostAsJsonAsync($"/api/alerts/{occurrenceId}/acknowledgement", acknowledgement, JsonOptions);
+            ackResponse.EnsureSuccessStatusCode();
+            Assert.Equal(AlertState.Acknowledged, (await ackResponse.Content.ReadFromJsonAsync<AlertView>(JsonOptions))!.State);
+            (await client.PostAsJsonAsync($"/api/alerts/{occurrenceId}/acknowledgement", acknowledgement, JsonOptions)).EnsureSuccessStatusCode();
+            var ackConflict = await client.PostAsJsonAsync($"/api/alerts/{occurrenceId}/acknowledgement", acknowledgement with { Note = "Different content" }, JsonOptions);
+            Assert.Equal(HttpStatusCode.Conflict, ackConflict.StatusCode);
+            var suppression = new SuppressAlertInput("reviewer", "Known maintenance window", null, "suppress-once");
+            var suppressedResponse = await client.PostAsJsonAsync($"/api/alerts/{occurrenceId}/suppression", suppression, JsonOptions);
+            suppressedResponse.EnsureSuccessStatusCode();
+            Assert.True((await suppressedResponse.Content.ReadFromJsonAsync<AlertView>(JsonOptions))!.IsSuppressed);
 
             await using (var scope = factory.Services.CreateAsyncScope())
             {
@@ -119,7 +130,7 @@ public sealed class AlertsApiTests
                 await db.SaveChangesAsync();
             }
             await client.PostAsync("/api/alerts/evaluate?fullReconciliation=true", null);
-            active = await client.GetFromJsonAsync<AlertPage>("/api/alerts?state=Active", JsonOptions);
+            active = await client.GetFromJsonAsync<AlertPage>("/api/alerts?state=Acknowledged", JsonOptions);
             Assert.Equal(1, active!.TotalCount);
 
             await using (var scope = factory.Services.CreateAsyncScope())
@@ -132,7 +143,9 @@ public sealed class AlertsApiTests
             await client.PostAsync("/api/alerts/evaluate?fullReconciliation=true", null);
             var resolved = await client.GetFromJsonAsync<AlertPage>("/api/alerts?state=Resolved", JsonOptions);
             Assert.Equal(1, resolved!.TotalCount);
-            Assert.Equal(occurrenceId, Assert.Single(resolved.Items).Id);
+            var resolvedEpisode = Assert.Single(resolved.Items);
+            Assert.Equal(occurrenceId, resolvedEpisode.Id);
+            Assert.Contains(resolvedEpisode.Events, e => e.Kind == AlertEventKind.SuppressionCleared);
 
             await using (var scope = factory.Services.CreateAsyncScope())
             {
@@ -146,7 +159,14 @@ public sealed class AlertsApiTests
             resolved = await client.GetFromJsonAsync<AlertPage>("/api/alerts?state=Resolved", JsonOptions);
             Assert.Equal(1, active!.TotalCount);
             Assert.Equal(1, resolved!.TotalCount);
-            Assert.NotEqual(occurrenceId, Assert.Single(active.Items).Id);
+            var recurrence = Assert.Single(active.Items);
+            Assert.NotEqual(occurrenceId, recurrence.Id);
+            var resolution = await client.PostAsJsonAsync($"/api/alerts/{recurrence.Id}/resolution",
+                new ResolveAlertInput("reviewer", "Manually closed after investigation", "resolve-once"), JsonOptions);
+            resolution.EnsureSuccessStatusCode();
+            Assert.Equal(AlertState.Resolved, (await resolution.Content.ReadFromJsonAsync<AlertView>(JsonOptions))!.State);
+            resolved = await client.GetFromJsonAsync<AlertPage>("/api/alerts?state=Resolved", JsonOptions);
+            Assert.Equal(2, resolved!.TotalCount);
         }
         finally
         {
@@ -195,7 +215,80 @@ public sealed class AlertsApiTests
             await client.PostAsync("/api/alerts/evaluate?fullReconciliation=false", null);
             var active = await client.GetFromJsonAsync<AlertPage>("/api/alerts?state=Active", JsonOptions);
             Assert.Equal(1, active!.TotalCount);
-            Assert.EndsWith(":2001", Assert.Single(active.Items).SourceKey, StringComparison.Ordinal);
+            var alert = Assert.Single(active.Items);
+            Assert.EndsWith(":2001", alert.SourceKey, StringComparison.Ordinal);
+            var suppress = new SuppressAlertInput("reviewer", "Short maintenance window", clock.GetUtcNow().AddMinutes(5), "expiring-suppression");
+            var response = await client.PostAsJsonAsync($"/api/alerts/{alert.Id}/suppression", suppress, JsonOptions);
+            response.EnsureSuccessStatusCode();
+            Assert.True((await response.Content.ReadFromJsonAsync<AlertView>(JsonOptions))!.IsSuppressed);
+            clock.Advance(TimeSpan.FromMinutes(6));
+            await client.PostAsync("/api/alerts/evaluate?fullReconciliation=true", null);
+            var recovered = await client.GetFromJsonAsync<AlertView>($"/api/alerts/{alert.Id}", JsonOptions);
+            Assert.False(recovered!.IsSuppressed);
+            Assert.Contains(recovered.Events, e => e.Kind == AlertEventKind.SuppressionExpired);
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Active_release_without_explicit_rollout_policy_does_not_create_pending_alert()
+    {
+        var root = TestingSqliteDatabase.CreateRoot("dcc-alerts-no-rollout");
+        try
+        {
+            using var factory = new AlertsFactory(Path.Combine(root, "alerts.db"));
+            using var client = factory.CreateClient();
+            await using (var scope = factory.Services.CreateAsyncScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<ControlCenterDbContext>();
+                var project = new Project { Name = "Unscheduled release" };
+                var component = new ProjectComponent { Project = project, Name = "API", Kind = ProjectComponentKind.Api };
+                var release = new Release { Project = project, Name = "1.0", Status = ReleaseStatus.Active,
+                    CreationIdempotencyKey = "release-test", CreationPayloadHash = new string('A', 64) };
+                release.Components.Add(new ReleaseComponent { ProjectComponent = component, ComponentNameSnapshot = "API", ComponentKindSnapshot = ProjectComponentKind.Api });
+                db.AddRange(project, component, release);
+                await db.SaveChangesAsync();
+            }
+            (await client.PostAsync("/api/alerts/evaluate?fullReconciliation=true", null)).EnsureSuccessStatusCode();
+            var pending = await client.GetFromJsonAsync<AlertPage>("/api/alerts?ruleCode=release-partial", JsonOptions);
+            Assert.Equal(0, pending!.TotalCount);
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Historical_failed_check_is_not_alerted_when_latest_check_is_successful()
+    {
+        var root = TestingSqliteDatabase.CreateRoot("dcc-alerts-ci-current");
+        try
+        {
+            using var factory = new AlertsFactory(Path.Combine(root, "alerts.db"));
+            using var client = factory.CreateClient();
+            await using (var scope = factory.Services.CreateAsyncScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<ControlCenterDbContext>();
+                var now = DateTimeOffset.UtcNow;
+                var project = new Project { Name = "CI freshness" };
+                var repository = new Repository { Project = project, Path = Path.Combine(root, "repo") };
+                var installation = new GitHubInstallation { Name = "Local app", State = GitHubConnectionState.Connected, LastSuccessfulSyncAtUtc = now };
+                var remote = new GitHubRepository { GitHubId = 788, Installation = installation, OwnerLogin = "local", Name = "repo", FullName = "local/repo", IsPrivate = true, SyncedAtUtc = now };
+                var sha = new string('a', 40);
+                remote.LocalLinks.Add(new RepositoryGitHubLink { Repository = repository, IsManuallyConfirmed = true, LinkedAtUtc = now });
+                remote.Items.Add(new GitHubItem { Id = 8801, Kind = GitHubItemKind.CheckRun, ExternalKey = "run-old", Title = "build", State = "failure", Sha = sha, RemoteUpdatedAtUtc = now.AddMinutes(-20), SyncedAtUtc = now });
+                remote.Items.Add(new GitHubItem { Id = 8802, Kind = GitHubItemKind.CheckRun, ExternalKey = "run-new", Title = "build", State = "success", Sha = sha, RemoteUpdatedAtUtc = now.AddMinutes(-5), SyncedAtUtc = now });
+                db.AddRange(project, repository, installation, remote); await db.SaveChangesAsync();
+            }
+            (await client.PostAsync("/api/alerts/evaluate?fullReconciliation=true", null)).EnsureSuccessStatusCode();
+            var ciAlerts = await client.GetFromJsonAsync<AlertPage>("/api/alerts?ruleCode=ci-failed", JsonOptions);
+            Assert.Equal(0, ciAlerts!.TotalCount);
         }
         finally
         {

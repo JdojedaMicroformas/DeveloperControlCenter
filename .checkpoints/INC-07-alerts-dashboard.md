@@ -6,7 +6,7 @@ Consolidar el estado local de Jira, GitHub, Codex, releases y SQL en un dashboar
 
 ## Estado
 
-Implementado en `feature/INC-07-alerts-dashboard`; migración `20261119203242_AlertsDashboard` versionada y sin aplicar a la base persistente. Preparado para commit local; no integrado en `develop`.
+Implementado en `feature/INC-07-alerts-dashboard`; migración `20261119203242_AlertsDashboard` versionada y sin aplicar a la base persistente. Los cambios finales de certificación se guardan en commit local; no integrado en `develop`.
 
 ## Decisiones
 
@@ -29,7 +29,7 @@ Implementado en `feature/INC-07-alerts-dashboard`; migración `20261119203242_Al
 ## Validación final
 
 - `dotnet build DeveloperControlCenter.sln -c Release --no-restore -m:1`: aprobado, 0 warnings y 0 errores.
-- `dotnet test DeveloperControlCenter.sln -c Release --no-restore -m:1`: 100 aprobadas (41 unitarias, 59 integración), 0 fallidas.
+- `dotnet test DeveloperControlCenter.sln -c Release --no-restore -m:1`: 102 aprobadas (41 unitarias, 61 integración), 0 fallidas.
 - `npm run build`: aprobado.
 - `npm run lint`: aprobado, sin avisos.
 - `npx -y react-doctor@latest . --verbose --scope changed --base develop`: 100/100, sin hallazgos para archivos cambiados.
@@ -40,4 +40,4 @@ Implementado en `feature/INC-07-alerts-dashboard`; migración `20261119203242_Al
 
 ## Próximo paso
 
-Crear el commit local en esta rama y dejarlo para revisión. No integrar a `develop` ni avanzar a INC-08 sin autorización.
+Revisar los commits locales de INC-07 antes de cualquier integración. No integrar a `develop` ni avanzar a INC-08 sin autorización.

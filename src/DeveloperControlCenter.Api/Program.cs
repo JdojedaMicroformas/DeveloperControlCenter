@@ -8,6 +8,8 @@ using DeveloperControlCenter.Application.GitHub;
 using DeveloperControlCenter.Infrastructure.GitHub;
 using DeveloperControlCenter.Application.Deployments;
 using DeveloperControlCenter.Infrastructure.Deployments;
+using DeveloperControlCenter.Application.SqlScripts;
+using DeveloperControlCenter.Infrastructure.SqlScripts;
 using System.Text.Json.Serialization;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -32,6 +34,8 @@ builder.Services.AddSingleton<IGitHubPrivateKeyStore, WindowsGitHubPrivateKeySto
 builder.Services.AddSingleton<IGitHubRemoteClientFactory, GitHubRemoteClientFactory>();
 builder.Services.AddScoped<IGitHubApplicationService, GitHubApplicationService>();
 builder.Services.AddScoped<IDeploymentService, EfDeploymentService>();
+builder.Services.AddSingleton<ISqlScriptSourceReader, LocalSqlScriptSourceReader>();
+builder.Services.AddScoped<ISqlScriptApplicationService, EfSqlScriptApplicationService>();
 
 var app = builder.Build();
 await using (var scope = app.Services.CreateAsyncScope())
@@ -54,6 +58,7 @@ app.MapWorkSessionEndpoints();
 app.MapJiraEndpoints();
 app.MapGitHubEndpoints();
 app.MapDeploymentEndpoints();
+app.MapSqlScriptEndpoints();
 
 app.Run();
 

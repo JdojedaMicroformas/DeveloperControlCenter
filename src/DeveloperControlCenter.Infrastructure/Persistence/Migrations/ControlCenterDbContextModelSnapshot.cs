@@ -1075,6 +1075,84 @@ namespace DeveloperControlCenter.Infrastructure.Persistence.Migrations
                     b.ToTable("ReleaseEvents");
                 });
 
+            modelBuilder.Entity("DeveloperControlCenter.Domain.ReleaseSqlScript", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Order")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<Guid?>("ProjectComponentId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("ReleaseId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ScriptNameSnapshot")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Sha256Snapshot")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SourcePathSnapshot")
+                        .IsRequired()
+                        .HasMaxLength(1024)
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("SqlScriptId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("SqlScriptRevisionId")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ProjectComponentId");
+
+                    b.HasIndex("SqlScriptId");
+
+                    b.HasIndex("SqlScriptRevisionId");
+
+                    b.HasIndex("ReleaseId", "Order")
+                        .IsUnique();
+
+                    b.HasIndex("ReleaseId", "SqlScriptId")
+                        .IsUnique();
+
+                    b.ToTable("ReleaseSqlScripts");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.ReleaseSqlScriptDependency", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("PrerequisiteReleaseSqlScriptId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("ReleaseSqlScriptId")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("PrerequisiteReleaseSqlScriptId");
+
+                    b.HasIndex("ReleaseSqlScriptId", "PrerequisiteReleaseSqlScriptId")
+                        .IsUnique();
+
+                    b.ToTable("ReleaseSqlScriptDependencies");
+                });
+
             modelBuilder.Entity("DeveloperControlCenter.Domain.Repository", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1253,6 +1331,288 @@ namespace DeveloperControlCenter.Infrastructure.Persistence.Migrations
                         .IsUnique();
 
                     b.ToTable("ScanRoots");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.SqlScript", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("CreationIdempotencyKey")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("CreationPayloadHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid?>("ProjectComponentId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ScriptKey")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT")
+                        .UseCollation("NOCASE");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CreationIdempotencyKey")
+                        .IsUnique();
+
+                    b.HasIndex("ProjectComponentId");
+
+                    b.HasIndex("ProjectId", "ScriptKey")
+                        .IsUnique();
+
+                    b.ToTable("SqlScripts");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.SqlScriptExecution", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Actor")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("CapturedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("EnvironmentId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("IdempotencyKey")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("PayloadHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("ReleaseSqlScriptId")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("EnvironmentId");
+
+                    b.HasIndex("ReleaseSqlScriptId", "EnvironmentId", "IdempotencyKey")
+                        .IsUnique();
+
+                    b.ToTable("SqlScriptExecutions");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.SqlScriptExecutionEvent", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Actor")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("CapturedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("DeclaredAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("IdempotencyKey")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Justification")
+                        .HasMaxLength(2000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("PayloadHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Sequence")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<Guid>("SqlScriptExecutionId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("State")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("SqlScriptExecutionId", "CapturedAtUtc");
+
+                    b.HasIndex("SqlScriptExecutionId", "IdempotencyKey")
+                        .IsUnique();
+
+                    b.ToTable("SqlScriptExecutionEvents");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.SqlScriptExecutionEvidence", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("AddedBy")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("CapturedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("DeclaredAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("IdempotencyKey")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Kind")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Label")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("PayloadHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("RelativePath")
+                        .HasMaxLength(1024)
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid?>("RepositoryId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("SqlScriptExecutionId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Value")
+                        .HasMaxLength(2048)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("RepositoryId");
+
+                    b.HasIndex("SqlScriptExecutionId", "IdempotencyKey")
+                        .IsUnique();
+
+                    b.ToTable("SqlScriptExecutionEvidence");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.SqlScriptRepository", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid?>("CurrentRevisionId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("LastScanMessage")
+                        .HasMaxLength(300)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset?>("LastScannedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("RelativePath")
+                        .IsRequired()
+                        .HasMaxLength(1024)
+                        .HasColumnType("TEXT")
+                        .UseCollation("NOCASE");
+
+                    b.Property<Guid>("RepositoryId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("SourceState")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<Guid>("SqlScriptId")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CurrentRevisionId");
+
+                    b.HasIndex("RepositoryId");
+
+                    b.HasIndex("SqlScriptId", "RepositoryId", "RelativePath")
+                        .IsUnique();
+
+                    b.ToTable("SqlScriptRepositories");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.SqlScriptRevision", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("ByteLength")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("EncodingName")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("RecordedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Sha256")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SourcePathSnapshot")
+                        .IsRequired()
+                        .HasMaxLength(1024)
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("SqlScriptId")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("SqlScriptId", "Sha256")
+                        .IsUnique();
+
+                    b.ToTable("SqlScriptRevisions");
                 });
 
             modelBuilder.Entity("DeveloperControlCenter.Domain.WorkDecision", b =>
@@ -1775,6 +2135,59 @@ namespace DeveloperControlCenter.Infrastructure.Persistence.Migrations
                     b.Navigation("Release");
                 });
 
+            modelBuilder.Entity("DeveloperControlCenter.Domain.ReleaseSqlScript", b =>
+                {
+                    b.HasOne("DeveloperControlCenter.Domain.ProjectComponent", "ProjectComponent")
+                        .WithMany()
+                        .HasForeignKey("ProjectComponentId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("DeveloperControlCenter.Domain.Release", "Release")
+                        .WithMany()
+                        .HasForeignKey("ReleaseId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("DeveloperControlCenter.Domain.SqlScript", "SqlScript")
+                        .WithMany()
+                        .HasForeignKey("SqlScriptId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("DeveloperControlCenter.Domain.SqlScriptRevision", "SqlScriptRevision")
+                        .WithMany()
+                        .HasForeignKey("SqlScriptRevisionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("ProjectComponent");
+
+                    b.Navigation("Release");
+
+                    b.Navigation("SqlScript");
+
+                    b.Navigation("SqlScriptRevision");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.ReleaseSqlScriptDependency", b =>
+                {
+                    b.HasOne("DeveloperControlCenter.Domain.ReleaseSqlScript", "PrerequisiteReleaseSqlScript")
+                        .WithMany()
+                        .HasForeignKey("PrerequisiteReleaseSqlScriptId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("DeveloperControlCenter.Domain.ReleaseSqlScript", "ReleaseSqlScript")
+                        .WithMany("Prerequisites")
+                        .HasForeignKey("ReleaseSqlScriptId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("PrerequisiteReleaseSqlScript");
+
+                    b.Navigation("ReleaseSqlScript");
+                });
+
             modelBuilder.Entity("DeveloperControlCenter.Domain.Repository", b =>
                 {
                     b.HasOne("DeveloperControlCenter.Domain.Project", "Project")
@@ -1843,6 +2256,109 @@ namespace DeveloperControlCenter.Infrastructure.Persistence.Migrations
                         .IsRequired();
 
                     b.Navigation("Repository");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.SqlScript", b =>
+                {
+                    b.HasOne("DeveloperControlCenter.Domain.ProjectComponent", "ProjectComponent")
+                        .WithMany()
+                        .HasForeignKey("ProjectComponentId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("DeveloperControlCenter.Domain.Project", "Project")
+                        .WithMany()
+                        .HasForeignKey("ProjectId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Project");
+
+                    b.Navigation("ProjectComponent");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.SqlScriptExecution", b =>
+                {
+                    b.HasOne("DeveloperControlCenter.Domain.EnvironmentConfiguration", "Environment")
+                        .WithMany()
+                        .HasForeignKey("EnvironmentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("DeveloperControlCenter.Domain.ReleaseSqlScript", "ReleaseSqlScript")
+                        .WithMany()
+                        .HasForeignKey("ReleaseSqlScriptId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Environment");
+
+                    b.Navigation("ReleaseSqlScript");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.SqlScriptExecutionEvent", b =>
+                {
+                    b.HasOne("DeveloperControlCenter.Domain.SqlScriptExecution", "SqlScriptExecution")
+                        .WithMany("Events")
+                        .HasForeignKey("SqlScriptExecutionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("SqlScriptExecution");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.SqlScriptExecutionEvidence", b =>
+                {
+                    b.HasOne("DeveloperControlCenter.Domain.Repository", "Repository")
+                        .WithMany()
+                        .HasForeignKey("RepositoryId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("DeveloperControlCenter.Domain.SqlScriptExecution", "SqlScriptExecution")
+                        .WithMany("Evidence")
+                        .HasForeignKey("SqlScriptExecutionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Repository");
+
+                    b.Navigation("SqlScriptExecution");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.SqlScriptRepository", b =>
+                {
+                    b.HasOne("DeveloperControlCenter.Domain.SqlScriptRevision", "CurrentRevision")
+                        .WithMany()
+                        .HasForeignKey("CurrentRevisionId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("DeveloperControlCenter.Domain.Repository", "Repository")
+                        .WithMany()
+                        .HasForeignKey("RepositoryId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("DeveloperControlCenter.Domain.SqlScript", "SqlScript")
+                        .WithMany("Repositories")
+                        .HasForeignKey("SqlScriptId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("CurrentRevision");
+
+                    b.Navigation("Repository");
+
+                    b.Navigation("SqlScript");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.SqlScriptRevision", b =>
+                {
+                    b.HasOne("DeveloperControlCenter.Domain.SqlScript", "SqlScript")
+                        .WithMany("Revisions")
+                        .HasForeignKey("SqlScriptId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("SqlScript");
                 });
 
             modelBuilder.Entity("DeveloperControlCenter.Domain.WorkDecision", b =>
@@ -2016,11 +2532,30 @@ namespace DeveloperControlCenter.Infrastructure.Persistence.Migrations
                     b.Navigation("JiraIssues");
                 });
 
+            modelBuilder.Entity("DeveloperControlCenter.Domain.ReleaseSqlScript", b =>
+                {
+                    b.Navigation("Prerequisites");
+                });
+
             modelBuilder.Entity("DeveloperControlCenter.Domain.Repository", b =>
                 {
                     b.Navigation("Remotes");
 
                     b.Navigation("Technologies");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.SqlScript", b =>
+                {
+                    b.Navigation("Repositories");
+
+                    b.Navigation("Revisions");
+                });
+
+            modelBuilder.Entity("DeveloperControlCenter.Domain.SqlScriptExecution", b =>
+                {
+                    b.Navigation("Events");
+
+                    b.Navigation("Evidence");
                 });
 
             modelBuilder.Entity("DeveloperControlCenter.Domain.WorkSession", b =>

@@ -106,11 +106,7 @@ public sealed class InventoryApiTests
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
-            builder.UseEnvironment("Development");
-            builder.ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(new Dictionary<string, string?>
-            {
-                ["ConnectionStrings:ControlCenter"] = $"Data Source={databasePath}"
-            }));
+            TestingSqliteDatabase.ConfigureHost(builder, databasePath);
             builder.ConfigureTestServices(services =>
             {
                 services.RemoveAll<IRepositoryFolderOpener>();

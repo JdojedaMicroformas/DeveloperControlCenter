@@ -39,7 +39,19 @@ npm run build
 npm run lint
 ```
 
-La base por defecto es `developer-control-center.db` en el directorio desde el que se inicia la API y está excluida de Git. La cadena puede sobrescribirse con `ConnectionStrings__ControlCenter`. No guardes secretos en configuración versionada.
+## Bases SQLite y respaldos
+
+La API selecciona la base con un perfil explícito (`Database:Profile`); ya no usa cadenas SQLite libres ni el directorio de trabajo para decidir la base:
+
+- **Desarrollo:** `appsettings.Development.json` selecciona `DevelopmentPath=developer-control-center.db`, anclado al directorio del proyecto API (`src/DeveloperControlCenter.Api`). EF Core aplica migraciones solo a esa base al iniciar con el perfil Development.
+- **Personal:** el perfil Production selecciona `%LOCALAPPDATA%\DeveloperControlCenter\personal.db`. La ruta se puede cambiar únicamente con `Database:PersonalPath` absoluto en configuración local no versionada.
+- **Pruebas:** requieren simultáneamente ambiente `Testing`, `Database:Profile=Testing`, una ruta absoluta y una carpeta exclusiva con sufijo GUID bajo `%TEMP%`. El host rechaza rutas relativas, bases de desarrollo/personales, symlinks y junctions antes de abrir SQLite o migrar.
+
+La suite crea una carpeta temporal nueva por host y desactiva el pooling de conexiones. El proceso de pruebas no recibe una cadena de conexión genérica. La factoría de diseño de EF usa SQLite en memoria, por lo que los comandos de diseño no seleccionan una base persistente por accidente. Nunca configures `Testing` para apuntar a una base personal o de desarrollo.
+
+El host migra al iniciar únicamente la base seleccionada por el perfil validado. No ejecutes certificaciones contra una base existente: para probar migraciones incrementales, crea una copia aislada mediante el backup de SQLite y aplica las migraciones a esa copia. `SqliteDatabaseBackup.CreateConsistentBackupAsync(origen, destinoNuevo)` usa la API online backup de SQLite, incluye transacciones confirmadas que estén en WAL y valida `integrity_check` y `foreign_key_check`. El destino debe ser nuevo. Para restaurar, genera primero otro archivo nuevo desde el backup, valida integridad y referencias, detén la aplicación y cambia la configuración local de ruta de forma deliberada; no sobrescribas en caliente el archivo activo ni copies solo `.db` mientras haya WAL activo.
+
+No guardes secretos en configuración versionada.
 
 ## Migraciones
 
@@ -104,3 +116,9 @@ Abre **Deployments** para configurar ambientes y componentes de un proyecto, aso
 Una versión aparece verificada solo si el intento fue declarado exitoso, la verificación está aprobada, existe evidencia asociada y la identidad observada coincide con la identidad declarada. INC-05 rechaza el modo `AuthenticatedAutomation` porque aún no autentica identidades de CI; la evidencia de automatización revisada por una persona se etiqueta `DeclaredAutomationEvidence`. Un intento posterior sin verificación suficiente marca incertidumbre aunque quede una versión verificada histórica.
 
 Las rutas principales usan `/api/deployments`: ambientes, componentes, releases, `attempts`, historial, matriz y comparación entre dos ambientes del mismo proyecto. Eventos, evidencias y verificaciones son append-only e idempotentes; reutilizar una clave con diferente contenido responde HTTP 409. Las releases cerradas no aceptan cambios y ambientes/componentes se desactivan sin eliminar historial. Las referencias de archivo son relativas a repositorios asociados y nunca se leen. Para el detalle de datos, estados y límites consulta [arquitectura de despliegues](docs/architecture/deployments.md) y [ADR 0006](docs/decisions/0006-local-deployment-control.md).
+
+## Catálogo de scripts SQL (INC-06)
+
+En **SQL Scripts**, registra scripts que pertenezcan a repositorios ya inventariados, escanea una ruta relativa autorizada y asocia una revisión exacta a una release. La aplicación calcula SHA-256 de los bytes originales y persiste solo hash y metadatos; nunca guarda el cuerpo SQL. Los eventos por ambiente (`Planned`, `Started`, `Succeeded`, `Failed`, `Cancelled`, `Skipped` o `NotApplicable`) son declaraciones locales. `Skipped` exige justificación. Evidencias y eventos se anexan y una corrección crea un registro nuevo.
+
+El escaneo no sigue symlinks/junctions, no acepta rutas de red o fuera del root, no ejecuta archivos y no modifica el repositorio. La aplicación no conecta a SQL Server ni ejecuta scripts. Los estados no certifican qué versión está instalada remotamente. Consulta [diseño y contratos](docs/architecture/inc-06-sql-scripts-design.md) y [ADR-0007](docs/decisions/0007-sql-script-catalog.md).

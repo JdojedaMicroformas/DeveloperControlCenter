@@ -42,6 +42,14 @@ public sealed class ControlCenterDbContext(DbContextOptions<ControlCenterDbConte
     public DbSet<DeploymentEvidence> DeploymentEvidence => Set<DeploymentEvidence>();
     public DbSet<DeploymentVerification> DeploymentVerifications => Set<DeploymentVerification>();
     public DbSet<DeploymentVerificationEvidence> DeploymentVerificationEvidence => Set<DeploymentVerificationEvidence>();
+    public DbSet<SqlScript> SqlScripts => Set<SqlScript>();
+    public DbSet<SqlScriptRevision> SqlScriptRevisions => Set<SqlScriptRevision>();
+    public DbSet<SqlScriptRepository> SqlScriptRepositories => Set<SqlScriptRepository>();
+    public DbSet<ReleaseSqlScript> ReleaseSqlScripts => Set<ReleaseSqlScript>();
+    public DbSet<ReleaseSqlScriptDependency> ReleaseSqlScriptDependencies => Set<ReleaseSqlScriptDependency>();
+    public DbSet<SqlScriptExecution> SqlScriptExecutions => Set<SqlScriptExecution>();
+    public DbSet<SqlScriptExecutionEvent> SqlScriptExecutionEvents => Set<SqlScriptExecutionEvent>();
+    public DbSet<SqlScriptExecutionEvidence> SqlScriptExecutionEvidence => Set<SqlScriptExecutionEvidence>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -345,6 +353,100 @@ public sealed class ControlCenterDbContext(DbContextOptions<ControlCenterDbConte
             entity.HasKey(x => new { x.VerificationId, x.EvidenceId });
             entity.HasOne(x => x.Verification).WithMany(x => x.Evidence).HasForeignKey(x => x.VerificationId).OnDelete(DeleteBehavior.Restrict);
             entity.HasOne(x => x.Evidence).WithMany().HasForeignKey(x => x.EvidenceId).OnDelete(DeleteBehavior.Restrict);
+        });
+        modelBuilder.Entity<SqlScript>(entity =>
+        {
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.ScriptKey).UseCollation("NOCASE").HasMaxLength(200).IsRequired();
+            entity.Property(x => x.Name).HasMaxLength(200).IsRequired();
+            entity.Property(x => x.CreationIdempotencyKey).HasMaxLength(100).IsRequired();
+            entity.Property(x => x.CreationPayloadHash).HasMaxLength(64).IsRequired();
+            entity.HasIndex(x => new { x.ProjectId, x.ScriptKey }).IsUnique();
+            entity.HasIndex(x => x.CreationIdempotencyKey).IsUnique();
+            entity.HasOne(x => x.Project).WithMany().HasForeignKey(x => x.ProjectId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne(x => x.ProjectComponent).WithMany().HasForeignKey(x => x.ProjectComponentId).OnDelete(DeleteBehavior.Restrict);
+        });
+        modelBuilder.Entity<SqlScriptRevision>(entity =>
+        {
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.Sha256).HasMaxLength(64).IsRequired();
+            entity.Property(x => x.EncodingName).HasMaxLength(40).IsRequired();
+            entity.Property(x => x.SourcePathSnapshot).HasMaxLength(1024).IsRequired();
+            entity.HasIndex(x => new { x.SqlScriptId, x.Sha256 }).IsUnique();
+            entity.HasOne(x => x.SqlScript).WithMany(x => x.Revisions).HasForeignKey(x => x.SqlScriptId).OnDelete(DeleteBehavior.Restrict);
+        });
+        modelBuilder.Entity<SqlScriptRepository>(entity =>
+        {
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.RelativePath).UseCollation("NOCASE").HasMaxLength(1024).IsRequired();
+            entity.Property(x => x.LastScanMessage).HasMaxLength(300);
+            entity.HasIndex(x => new { x.SqlScriptId, x.RepositoryId, x.RelativePath }).IsUnique();
+            entity.HasIndex(x => x.RepositoryId);
+            entity.HasOne(x => x.SqlScript).WithMany(x => x.Repositories).HasForeignKey(x => x.SqlScriptId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne(x => x.Repository).WithMany().HasForeignKey(x => x.RepositoryId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne(x => x.CurrentRevision).WithMany().HasForeignKey(x => x.CurrentRevisionId).OnDelete(DeleteBehavior.Restrict);
+        });
+        modelBuilder.Entity<ReleaseSqlScript>(entity =>
+        {
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.ScriptNameSnapshot).HasMaxLength(200).IsRequired();
+            entity.Property(x => x.SourcePathSnapshot).HasMaxLength(1024).IsRequired();
+            entity.Property(x => x.Sha256Snapshot).HasMaxLength(64).IsRequired();
+            entity.Property(x => x.CreationIdempotencyKey).HasMaxLength(100).IsRequired();
+            entity.Property(x => x.CreationPayloadHash).HasMaxLength(64).IsRequired();
+            entity.HasIndex(x => new { x.ReleaseId, x.SqlScriptId }).IsUnique();
+            entity.HasIndex(x => new { x.ReleaseId, x.Order }).IsUnique();
+            entity.HasIndex(x => new { x.ReleaseId, x.CreationIdempotencyKey }).IsUnique();
+            entity.HasOne(x => x.Release).WithMany().HasForeignKey(x => x.ReleaseId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne(x => x.SqlScript).WithMany().HasForeignKey(x => x.SqlScriptId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne(x => x.SqlScriptRevision).WithMany().HasForeignKey(x => x.SqlScriptRevisionId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne(x => x.ProjectComponent).WithMany().HasForeignKey(x => x.ProjectComponentId).OnDelete(DeleteBehavior.Restrict);
+        });
+        modelBuilder.Entity<ReleaseSqlScriptDependency>(entity =>
+        {
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.IdempotencyKey).HasMaxLength(100).IsRequired();
+            entity.Property(x => x.PayloadHash).HasMaxLength(64).IsRequired();
+            entity.HasIndex(x => new { x.ReleaseSqlScriptId, x.PrerequisiteReleaseSqlScriptId }).IsUnique();
+            entity.HasIndex(x => new { x.ReleaseSqlScriptId, x.IdempotencyKey }).IsUnique();
+            entity.HasOne(x => x.ReleaseSqlScript).WithMany(x => x.Prerequisites).HasForeignKey(x => x.ReleaseSqlScriptId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne(x => x.PrerequisiteReleaseSqlScript).WithMany().HasForeignKey(x => x.PrerequisiteReleaseSqlScriptId).OnDelete(DeleteBehavior.Restrict);
+        });
+        modelBuilder.Entity<SqlScriptExecution>(entity =>
+        {
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.IdempotencyKey).HasMaxLength(100).IsRequired();
+            entity.Property(x => x.PayloadHash).HasMaxLength(64).IsRequired();
+            entity.Property(x => x.Actor).HasMaxLength(160).IsRequired();
+            entity.HasIndex(x => new { x.ReleaseSqlScriptId, x.EnvironmentId, x.IdempotencyKey }).IsUnique();
+            entity.HasIndex(x => new { x.ReleaseSqlScriptId, x.EnvironmentId, x.Sequence }).IsUnique();
+            entity.HasOne(x => x.ReleaseSqlScript).WithMany().HasForeignKey(x => x.ReleaseSqlScriptId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne(x => x.Environment).WithMany().HasForeignKey(x => x.EnvironmentId).OnDelete(DeleteBehavior.Restrict);
+        });
+        modelBuilder.Entity<SqlScriptExecutionEvent>(entity =>
+        {
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.IdempotencyKey).HasMaxLength(100).IsRequired();
+            entity.Property(x => x.PayloadHash).HasMaxLength(64).IsRequired();
+            entity.Property(x => x.Actor).HasMaxLength(160).IsRequired();
+            entity.Property(x => x.Justification).HasMaxLength(2000);
+            entity.HasIndex(x => new { x.SqlScriptExecutionId, x.IdempotencyKey }).IsUnique();
+            entity.HasIndex(x => new { x.SqlScriptExecutionId, x.Sequence }).IsUnique();
+            entity.HasIndex(x => new { x.SqlScriptExecutionId, x.CapturedAtUtc });
+            entity.HasOne(x => x.SqlScriptExecution).WithMany(x => x.Events).HasForeignKey(x => x.SqlScriptExecutionId).OnDelete(DeleteBehavior.Restrict);
+        });
+        modelBuilder.Entity<SqlScriptExecutionEvidence>(entity =>
+        {
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.IdempotencyKey).HasMaxLength(100).IsRequired();
+            entity.Property(x => x.PayloadHash).HasMaxLength(64).IsRequired();
+            entity.Property(x => x.Label).HasMaxLength(200).IsRequired();
+            entity.Property(x => x.Value).HasMaxLength(2048);
+            entity.Property(x => x.RelativePath).HasMaxLength(1024);
+            entity.Property(x => x.AddedBy).HasMaxLength(160).IsRequired();
+            entity.HasIndex(x => new { x.SqlScriptExecutionId, x.IdempotencyKey }).IsUnique();
+            entity.HasOne(x => x.SqlScriptExecution).WithMany(x => x.Evidence).HasForeignKey(x => x.SqlScriptExecutionId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne(x => x.Repository).WithMany().HasForeignKey(x => x.RepositoryId).OnDelete(DeleteBehavior.Restrict);
         });
     }
 }

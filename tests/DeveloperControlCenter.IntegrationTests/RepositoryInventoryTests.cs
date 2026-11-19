@@ -375,7 +375,7 @@ public sealed class RepositoryInventoryTests
         {
             var databasePath = Path.Combine(basePath, "inventory.db");
             var services = new ServiceCollection();
-            services.AddDbContextFactory<ControlCenterDbContext>(options => options.UseSqlite($"Data Source={databasePath}"));
+            services.AddDbContextFactory<ControlCenterDbContext>(options => options.UseSqlite(TestingSqliteDatabase.ConnectionString(databasePath)));
             services.AddSingleton<IRepositoryDiscovery>(discovery ?? new RepositoryDiscoveryService());
             services.AddSingleton<RepositoryScanCoordinator>();
             var provider = services.BuildServiceProvider();

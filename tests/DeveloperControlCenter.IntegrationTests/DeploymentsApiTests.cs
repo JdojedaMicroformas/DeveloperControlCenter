@@ -169,8 +169,8 @@ public sealed class DeploymentsApiTests
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
-            builder.UseEnvironment("Development"); builder.ConfigureLogging(logging => logging.ClearProviders());
-            builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?> { ["ConnectionStrings:ControlCenter"] = $"Data Source={path}" }));
+            TestingSqliteDatabase.ConfigureHost(builder, path);
+            builder.ConfigureLogging(logging => logging.ClearProviders());
         }
     }
     private sealed record EnvironmentResponse(Guid Id, Guid ProjectId, string Name, string Code, int SortOrder, bool IsActive);

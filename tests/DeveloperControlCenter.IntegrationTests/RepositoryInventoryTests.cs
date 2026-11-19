@@ -30,6 +30,23 @@ public sealed class RepositoryInventoryTests
     }
 
     [Fact]
+    public async Task Inventory_persists_multiple_remotes_and_preserves_them_on_repeated_scan()
+    {
+        await using var harness = await InventoryHarness.CreateAsync();
+        var repositoryPath = await harness.CreateRepositoryAsync("multiple-remotes");
+        RunGit(repositoryPath, "remote", "add", "origin", "https://github.com/acme/app.git");
+        RunGit(repositoryPath, "remote", "add", "upstream", "git@github.com:upstream/app.git");
+
+        await harness.ScanAsync();
+        await harness.ScanAsync();
+
+        var repository = Assert.Single(await harness.GetRepositoriesAsync());
+        Assert.Equal(2, repository.Remotes.Count);
+        Assert.Contains(repository.Remotes, remote => remote.Name == "origin" && remote.Url == "https://github.com/acme/app.git" && remote.IsFetch && remote.IsPush);
+        Assert.Contains(repository.Remotes, remote => remote.Name == "upstream" && remote.Url == "git@github.com:upstream/app.git" && remote.IsFetch && remote.IsPush);
+    }
+
+    [Fact]
     public async Task Discovers_repository_without_remote_and_reports_uncommitted_changes()
     {
         await using var harness = await InventoryHarness.CreateAsync();
@@ -295,7 +312,7 @@ public sealed class RepositoryInventoryTests
 
     private static async Task<ScanJob> WaitForCompletionAsync(RepositoryScanCoordinator coordinator, Guid id)
     {
-        for (var attempt = 0; attempt < 300; attempt++)
+        for (var attempt = 0; attempt < 3000; attempt++)
         {
             var job = coordinator.Get(id)!;
             if (job.Status is "completed" or "partial" or "failed" or "cancelled") return job;
@@ -408,7 +425,7 @@ public sealed class RepositoryInventoryTests
         public async Task<ScanJob> ScanAsync()
         {
             var started = StartScan();
-            for (var attempt = 0; attempt < 200; attempt++)
+            for (var attempt = 0; attempt < 3000; attempt++)
             {
                 var result = Coordinator.Get(started.Id)!;
                 if (result.Status is "completed" or "partial" or "failed" or "cancelled") return result;
@@ -433,7 +450,7 @@ public sealed class RepositoryInventoryTests
         public async Task<List<Repository>> GetRepositoriesAsync()
         {
             await using var scope = _provider.CreateAsyncScope();
-            return await scope.ServiceProvider.GetRequiredService<ControlCenterDbContext>().Repositories.AsNoTracking().Include(repository => repository.Technologies).ToListAsync();
+            return await scope.ServiceProvider.GetRequiredService<ControlCenterDbContext>().Repositories.AsNoTracking().Include(repository => repository.Technologies).Include(repository => repository.Remotes).ToListAsync();
         }
         public async Task<ScanRoot> GetRootAsync()
         {

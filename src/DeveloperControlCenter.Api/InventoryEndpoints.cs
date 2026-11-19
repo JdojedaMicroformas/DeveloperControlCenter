@@ -109,8 +109,8 @@ public static class InventoryEndpoints
         var repositories = routes.MapGroup("/api/repositories").WithTags("Repositories");
         repositories.MapGet("/", async (string? search, Guid? projectId, string? technology, string? status, ControlCenterDbContext database, CancellationToken token) =>
         {
-            var query = database.Repositories.AsNoTracking().Include(repository => repository.Project).Include(repository => repository.Technologies).AsQueryable();
-            if (!string.IsNullOrWhiteSpace(search)) query = query.Where(repository => repository.Path.Contains(search) || (repository.RemoteUrl != null && repository.RemoteUrl.Contains(search)) || (repository.Project != null && repository.Project.Name.Contains(search)));
+            var query = database.Repositories.AsNoTracking().Include(repository => repository.Project).Include(repository => repository.Technologies).Include(repository => repository.Remotes).AsQueryable();
+            if (!string.IsNullOrWhiteSpace(search)) query = query.Where(repository => repository.Path.Contains(search) || (repository.RemoteUrl != null && repository.RemoteUrl.Contains(search)) || repository.Remotes.Any(remote => remote.Url.Contains(search)) || (repository.Project != null && repository.Project.Name.Contains(search)));
             if (projectId.HasValue) query = query.Where(repository => repository.ProjectId == projectId);
             if (!string.IsNullOrWhiteSpace(technology)) query = query.Where(repository => repository.Technologies.Any(item => item.Name == technology));
             if (Enum.TryParse<RepositoryStatus>(status, true, out var parsedStatus)) query = query.Where(repository => repository.Status == parsedStatus);
@@ -147,7 +147,8 @@ public static class InventoryEndpoints
         repository.Id, repository.ProjectId, repository.Project?.Name, repository.Path, repository.RemoteUrl,
         repository.CurrentBranch, repository.LastCommitSha, repository.LastCommitMessage, repository.LastCommitAtUtc,
         repository.Status.ToString(), repository.Kind.ToString(), repository.IsAccessible, repository.LastScannedAtUtc,
-        repository.Technologies.Select(item => item.Name).OrderBy(item => item).ToArray());
+        repository.Technologies.Select(item => item.Name).OrderBy(item => item).ToArray(),
+        repository.Remotes.Select(remote => new RepositoryRemoteResponse(remote.Name, remote.Url, remote.IsFetch, remote.IsPush)).ToArray());
 
     private static string Normalize(string path) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
     private static bool IsNetworkPath(string path) => path.StartsWith("\\\\", StringComparison.Ordinal) || path.StartsWith("//", StringComparison.Ordinal);
@@ -190,4 +191,5 @@ public sealed record CreateScanRootRequest(string Path, int MaxDepth = 6, int Ma
 public sealed record UpdateScanRootRequest(int MaxDepth, int MaxDirectories = 5000, bool FollowLinks = false);
 public sealed record ScanRootResponse(Guid Id, string Name, string Path, int MaxDepth, int MaxDirectories, bool FollowLinks, bool IsAccessible, DateTimeOffset? LastScannedAtUtc, string? LastError);
 public sealed record AssignRepositoryRequest(Guid? ProjectId);
-public sealed record RepositoryResponse(Guid Id, Guid? ProjectId, string? ProjectName, string Path, string? RemoteUrl, string? CurrentBranch, string? LastCommitSha, string? LastCommitMessage, DateTimeOffset? LastCommitAtUtc, string Status, string Kind, bool IsAccessible, DateTimeOffset? LastScannedAtUtc, IReadOnlyList<string> Technologies);
+public sealed record RepositoryRemoteResponse(string Name, string Url, bool IsFetch, bool IsPush);
+public sealed record RepositoryResponse(Guid Id, Guid? ProjectId, string? ProjectName, string Path, string? RemoteUrl, string? CurrentBranch, string? LastCommitSha, string? LastCommitMessage, DateTimeOffset? LastCommitAtUtc, string Status, string Kind, bool IsAccessible, DateTimeOffset? LastScannedAtUtc, IReadOnlyList<string> Technologies, IReadOnlyList<RepositoryRemoteResponse> Remotes);

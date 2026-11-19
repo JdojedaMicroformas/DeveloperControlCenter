@@ -11,7 +11,10 @@ public sealed record RepositorySnapshot(
     DateTimeOffset? LastCommitAtUtc,
     RepositoryStatus Status,
     RepositoryKind Kind,
-    IReadOnlyList<string> Technologies);
+    IReadOnlyList<string> Technologies,
+    IReadOnlyList<RepositoryRemoteSnapshot>? Remotes = null);
+
+public sealed record RepositoryRemoteSnapshot(string Name, string Url, bool IsFetch, bool IsPush);
 
 public sealed record ScanIssue(string Path, string Message);
 

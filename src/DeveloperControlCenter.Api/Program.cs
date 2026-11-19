@@ -4,9 +4,14 @@ using DeveloperControlCenter.Infrastructure.Inventory;
 using Microsoft.EntityFrameworkCore;
 using DeveloperControlCenter.Application.Jira;
 using DeveloperControlCenter.Infrastructure.Jira;
+using DeveloperControlCenter.Application.GitHub;
+using DeveloperControlCenter.Infrastructure.GitHub;
 using System.Text.Json.Serialization;
 
 var builder = WebApplication.CreateBuilder(args);
+// DCC runs as a local process; keep diagnostics in its console instead of requiring Windows Event Log write access.
+builder.Logging.ClearProviders();
+builder.Logging.AddConsole();
 builder.Services.ConfigureHttpJsonOptions(options => options.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
 builder.Services.AddOpenApi();
 builder.Services.AddDbContextFactory<ControlCenterDbContext>(options =>
@@ -15,11 +20,15 @@ builder.Services.AddSingleton<DeveloperControlCenter.Application.Inventory.IRepo
 builder.Services.AddSingleton<RepositoryScanCoordinator>();
 builder.Services.AddSingleton<DeveloperControlCenter.Application.Inventory.IRepositoryFolderOpener, LocalRepositoryFolderOpener>();
 builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddSingleton<IGitHubHttpClientFactory, DefaultGitHubHttpClientFactory>();
 builder.Services.AddSingleton<IJiraCredentialStore, WindowsCredentialStore>();
 builder.Services.AddSingleton<IJiraRemoteClientFactory, AtlassianJiraRemoteClientFactory>();
 builder.Services.AddScoped<IJiraDataStore, EfJiraDataStore>();
 builder.Services.AddScoped<IJiraApplicationService, JiraApplicationService>();
 builder.Services.AddHostedService<JiraSyncScheduler>();
+builder.Services.AddSingleton<IGitHubPrivateKeyStore, WindowsGitHubPrivateKeyStore>();
+builder.Services.AddSingleton<IGitHubRemoteClientFactory, GitHubRemoteClientFactory>();
+builder.Services.AddScoped<IGitHubApplicationService, GitHubApplicationService>();
 
 var app = builder.Build();
 await using (var scope = app.Services.CreateAsyncScope())
@@ -40,6 +49,7 @@ app.MapGet("/health", () => Results.Ok(new { status = "Healthy" }))
 app.MapInventoryEndpoints();
 app.MapWorkSessionEndpoints();
 app.MapJiraEndpoints();
+app.MapGitHubEndpoints();
 
 app.Run();
 

@@ -1,0 +1,54 @@
+.github-page { max-width: 1440px; margin: 0 auto; padding: 44px clamp(22px, 5vw, 72px) 72px; color: #e9e9f0; }
+.github-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 24px; margin-bottom: 30px; }
+.github-heading h1 { margin: 8px 0; font-size: clamp(30px, 3vw, 42px); letter-spacing: -.04em; }
+.github-heading p:not(.eyebrow) { margin: 0; color: #9293a5; }
+.github-grid { display: grid; grid-template-columns: minmax(280px, 350px) minmax(0, 1fr); gap: 22px; align-items: start; }
+.github-connection, .gh-repository-list { padding: 22px; }
+.github-connection h2, .gh-repository-list h2 { margin: 4px 0 0; font-size: 18px; }
+.gh-install { margin-top: 16px; padding: 13px; border: 1px solid #333345; border-radius: 12px; background: #171722; }
+.gh-install.selected { border-color: #8780f6; }
+.gh-select { display: grid; gap: 5px; width: 100%; text-align: left; padding: 0; border: 0; background: none; color: inherit; cursor: pointer; }
+.gh-select span, .gh-select small, .gh-install > small { color: #9293a5; font-size: 12px; }
+.gh-actions { display: flex; gap: 7px; margin-top: 12px; }
+.github-page button, .github-page select, .github-page input, .github-page textarea { font: inherit; }
+.gh-actions button, .gh-link-row button, .gh-jira-row button, .gh-form button { border: 1px solid #414154; border-radius: 8px; background: #242435; color: #eeeeF7; padding: 7px 10px; font-size: 12px; cursor: pointer; }
+.github-page button:disabled { cursor: not-allowed; opacity: .5; }
+.gh-actions .danger-link { margin-left: auto; color: #e58d9b; }
+.gh-error { margin: 11px 0 4px; color: #f2a1a9; font-size: 12px; }
+.gh-form { display: grid; gap: 12px; margin-top: 20px; padding-top: 20px; border-top: 1px solid #343444; }
+.gh-form h3 { margin: 0; font-size: 15px; }
+.gh-form label { display: grid; gap: 6px; color: #c1c1ce; font-size: 12px; }
+.gh-form input, .gh-form textarea, .gh-search, .gh-link-row select { min-width: 0; padding: 9px 10px; border: 1px solid #343447; border-radius: 8px; background: #101019; color: #eeeeF7; outline: none; }
+.gh-form input:focus, .gh-form textarea:focus, .gh-search:focus, .gh-link-row select:focus { border-color: #8078e9; }
+.gh-form textarea { resize: vertical; font: 11px/1.5 ui-monospace, monospace; -webkit-text-security: disc; }
+.gh-form small { color: #8f90a1; line-height: 1.5; }
+.gh-form button { background: #635bce; border-color: #7770e8; padding: 9px; }
+.gh-numbers { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.gh-search { width: 100%; margin: 20px 0 14px; box-sizing: border-box; }
+.github-empty { padding: 24px 5px; color: #9999aa; }
+.gh-repo { margin-top: 12px; padding: 16px; border: 1px solid #333345; border-radius: 12px; background: #171722; }
+.gh-repo-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.gh-repo-head > div { display: grid; gap: 5px; min-width: 0; }
+.gh-repo-head a { color: #bab5ff; font-weight: 650; overflow-wrap: anywhere; }
+.gh-repo-head small { color: #9091a2; font-size: 11px; }
+.gh-fresh, .gh-stale { white-space: nowrap; font-size: 10px; padding: 4px 7px; border-radius: 20px; background: #1e3c32; color: #a6e0be; }
+.gh-stale { background: #463722; color: #f3c97e; }
+.gh-link-row { display: flex; gap: 8px; margin: 14px 0; }
+.gh-link-row select { flex: 1; font-size: 11px; }
+.gh-link-row button, .gh-jira-row button { white-space: nowrap; }
+.gh-jira-row { display: flex; align-items: center; gap: 8px; padding: 9px; margin-bottom: 8px; border-radius: 8px; background: #282534; font-size: 11px; }
+.gh-jira-row span { flex: 1; color: #cbc8d4; }
+.gh-jira-row b { color: #e0beff; }
+.gh-items { display: grid; }
+.gh-item { display: grid; grid-template-columns: 80px minmax(50px, 1fr) 85px 42px; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid #2b2b38; font-size: 11px; }
+.gh-kind { color: #89899a; }
+.gh-item-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gh-state { color: #b7bbc7; text-align: right; }
+.state-success, .state-approved, .state-merged { color: #8ce0af; }
+.state-failure, .state-failed, .state-changes_requested { color: #fa8b93; }
+.state-pending, .state-in_progress, .state-requested { color: #f2c66f; }
+.gh-item a { color: #aaa5f3; text-align: right; }
+.github-message { position: fixed; right: 24px; bottom: 24px; max-width: 440px; z-index: 5; padding: 12px 16px; border: 1px solid #3a684e; border-radius: 9px; background: #193326; color: #c1eed1; box-shadow: 0 8px 30px #0008; }
+.github-message.error { border-color: #703b49; background: #3d2029; color: #ffd0d3; }
+@media (max-width: 960px) { .github-grid { grid-template-columns: 1fr; } }
+@media (max-width: 600px) { .github-page { padding: 26px 16px; } .gh-item { grid-template-columns: 65px minmax(0, 1fr) 66px; } .gh-item a { display: none; } .gh-link-row { flex-wrap: wrap; } .gh-link-row select { flex-basis: 100%; } }

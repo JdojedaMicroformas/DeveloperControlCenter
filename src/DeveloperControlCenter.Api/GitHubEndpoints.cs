@@ -1,0 +1,62 @@
+using DeveloperControlCenter.Application.GitHub;
+using DeveloperControlCenter.Domain;
+using Microsoft.AspNetCore.Http;
+
+namespace DeveloperControlCenter.Api;
+
+public static class GitHubEndpoints
+{
+    public static IEndpointRouteBuilder MapGitHubEndpoints(this IEndpointRouteBuilder routes)
+    {
+        var github = routes.MapGroup("/api/github").WithTags("GitHub read-only");
+        github.MapGet("/installations", async (IGitHubApplicationService service, CancellationToken ct) => Results.Ok(await service.GetInstallationsAsync(ct)));
+        github.MapPost("/installations", async (GitHubInstallationInput input, IGitHubApplicationService service, CancellationToken ct) =>
+        {
+            try { return Results.Created("/api/github/installations", await service.SaveInstallationAsync(input, ct)); }
+            catch (ArgumentException ex) { return Results.BadRequest(new { message = ex.Message }); }
+            catch (PlatformNotSupportedException ex) { return Results.Problem(ex.Message, statusCode: 501); }
+        });
+        github.MapDelete("/installations/{id:guid}", async (Guid id, IGitHubApplicationService service, CancellationToken ct) =>
+        {
+            try { await service.DeleteInstallationAsync(id, ct); return Results.NoContent(); }
+            catch (KeyNotFoundException) { return Results.NotFound(); }
+            catch (PlatformNotSupportedException ex) { return Results.Problem(ex.Message, statusCode: 501); }
+        });
+        github.MapPost("/installations/{id:guid}/test", async (Guid id, IGitHubApplicationService service, CancellationToken ct) =>
+        {
+            try { return Results.Ok(await service.TestInstallationAsync(id, ct)); }
+            catch (KeyNotFoundException) { return Results.NotFound(); }
+            catch (GitHubRemoteException ex) { return Error(ex); }
+            catch (PlatformNotSupportedException ex) { return Results.Problem(ex.Message, statusCode: 501); }
+        });
+        github.MapPost("/installations/{id:guid}/sync", async (Guid id, IGitHubApplicationService service, CancellationToken ct) =>
+        {
+            try { return Results.Ok(await service.SynchronizeAsync(id, ct)); }
+            catch (KeyNotFoundException) { return Results.NotFound(); }
+            catch (GitHubRemoteException ex) { return Error(ex); }
+        });
+        github.MapGet("/repositories", async (string? search, Guid? localRepositoryId, GitHubItemKind? kind, IGitHubApplicationService service, CancellationToken ct, bool includeStale = true) =>
+            Results.Ok(await service.GetRepositoriesAsync(new GitHubRepositoryFilter(search, localRepositoryId, kind, includeStale), ct)));
+        github.MapPut("/repositories/{githubId:long}/local-links/{localRepositoryId:guid}", async (long githubId, Guid localRepositoryId, bool remove, IGitHubApplicationService service, CancellationToken ct) =>
+        {
+            try { await service.LinkRepositoryAsync(localRepositoryId, githubId, remove, ct); return Results.NoContent(); }
+            catch (KeyNotFoundException ex) { return Results.NotFound(new { message = ex.Message }); }
+        });
+        github.MapGet("/repositories/{githubId:long}/jira-associations", async (long githubId, IGitHubApplicationService service, CancellationToken ct) => Results.Ok(await service.GetJiraAssociationsAsync(githubId, ct)));
+        github.MapPut("/repositories/{githubId:long}/jira-associations", async (long githubId, GitHubJiraLinkRequest request, IGitHubApplicationService service, CancellationToken ct) =>
+        {
+            try { await service.SetJiraAssociationAsync(githubId, request, ct); return Results.NoContent(); }
+            catch (KeyNotFoundException ex) { return Results.NotFound(new { message = ex.Message }); }
+        });
+        return routes;
+    }
+
+    private static IResult Error(GitHubRemoteException ex) => Results.Problem(ex.PublicMessage, statusCode: ex.State switch
+    {
+        GitHubConnectionState.InvalidCredentials => StatusCodes.Status401Unauthorized,
+        GitHubConnectionState.InsufficientPermissions => StatusCodes.Status403Forbidden,
+        GitHubConnectionState.RateLimited => StatusCodes.Status429TooManyRequests,
+        GitHubConnectionState.Offline => StatusCodes.Status503ServiceUnavailable,
+        _ => StatusCodes.Status502BadGateway
+    });
+}

@@ -29,6 +29,19 @@ public sealed class ControlCenterDbContext(DbContextOptions<ControlCenterDbConte
     public DbSet<RepositoryGitHubLink> RepositoryGitHubLinks => Set<RepositoryGitHubLink>();
     public DbSet<GitHubItem> GitHubItems => Set<GitHubItem>();
     public DbSet<GitHubJiraAssociation> GitHubJiraAssociations => Set<GitHubJiraAssociation>();
+    public DbSet<EnvironmentConfiguration> DeploymentEnvironments => Set<EnvironmentConfiguration>();
+    public DbSet<ProjectComponent> ProjectComponents => Set<ProjectComponent>();
+    public DbSet<ProjectComponentRepository> ProjectComponentRepositories => Set<ProjectComponentRepository>();
+    public DbSet<Release> Releases => Set<Release>();
+    public DbSet<ReleaseEvent> ReleaseEvents => Set<ReleaseEvent>();
+    public DbSet<ReleaseComponent> ReleaseComponents => Set<ReleaseComponent>();
+    public DbSet<ReleaseComponentJiraIssue> ReleaseComponentJiraIssues => Set<ReleaseComponentJiraIssue>();
+    public DbSet<ReleaseComponentGitHubItem> ReleaseComponentGitHubItems => Set<ReleaseComponentGitHubItem>();
+    public DbSet<DeploymentAttempt> DeploymentAttempts => Set<DeploymentAttempt>();
+    public DbSet<DeploymentEvent> DeploymentEvents => Set<DeploymentEvent>();
+    public DbSet<DeploymentEvidence> DeploymentEvidence => Set<DeploymentEvidence>();
+    public DbSet<DeploymentVerification> DeploymentVerifications => Set<DeploymentVerification>();
+    public DbSet<DeploymentVerificationEvidence> DeploymentVerificationEvidence => Set<DeploymentVerificationEvidence>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -242,6 +255,96 @@ public sealed class ControlCenterDbContext(DbContextOptions<ControlCenterDbConte
             entity.HasIndex(x => new { x.JiraIssueId, x.GitHubRepositoryId }).IsUnique();
             entity.HasOne(x => x.JiraIssue).WithMany().HasForeignKey(x => x.JiraIssueId).OnDelete(DeleteBehavior.Cascade);
             entity.HasOne(x => x.GitHubRepository).WithMany().HasForeignKey(x => x.GitHubRepositoryId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<EnvironmentConfiguration>(entity =>
+        {
+            entity.HasKey(x => x.Id); entity.Property(x => x.Name).HasMaxLength(120).IsRequired(); entity.Property(x => x.Code).HasMaxLength(40).UseCollation("NOCASE").IsRequired();
+            entity.HasIndex(x => new { x.ProjectId, x.Code }).IsUnique();
+            entity.HasOne(x => x.Project).WithMany().HasForeignKey(x => x.ProjectId).OnDelete(DeleteBehavior.Restrict);
+        });
+        modelBuilder.Entity<ProjectComponent>(entity =>
+        {
+            entity.HasKey(x => x.Id); entity.Property(x => x.Name).HasMaxLength(160).IsRequired(); entity.Property(x => x.Description).HasMaxLength(1000);
+            entity.HasIndex(x => new { x.ProjectId, x.Name }).IsUnique();
+            entity.HasOne(x => x.Project).WithMany().HasForeignKey(x => x.ProjectId).OnDelete(DeleteBehavior.Restrict);
+        });
+        modelBuilder.Entity<ProjectComponentRepository>(entity =>
+        {
+            entity.HasKey(x => new { x.ComponentId, x.RepositoryId });
+            entity.HasOne(x => x.Component).WithMany(x => x.Repositories).HasForeignKey(x => x.ComponentId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne(x => x.Repository).WithMany().HasForeignKey(x => x.RepositoryId).OnDelete(DeleteBehavior.Restrict);
+        });
+        modelBuilder.Entity<Release>(entity =>
+        {
+            entity.HasKey(x => x.Id); entity.Property(x => x.Name).HasMaxLength(160).IsRequired(); entity.Property(x => x.Description).HasMaxLength(2000);
+            entity.Property(x => x.CreationIdempotencyKey).HasMaxLength(100).IsRequired(); entity.Property(x => x.CreationPayloadHash).HasMaxLength(64).IsRequired();
+            entity.HasIndex(x => x.CreationIdempotencyKey).IsUnique(); entity.HasIndex(x => new { x.ProjectId, x.CreatedAtUtc });
+            entity.HasOne(x => x.Project).WithMany().HasForeignKey(x => x.ProjectId).OnDelete(DeleteBehavior.Restrict);
+        });
+        modelBuilder.Entity<ReleaseEvent>(entity =>
+        {
+            entity.HasKey(x => x.Id); entity.Property(x => x.IdempotencyKey).HasMaxLength(110).IsRequired(); entity.Property(x => x.PayloadHash).HasMaxLength(64).IsRequired();
+            entity.Property(x => x.Actor).HasMaxLength(160).IsRequired(); entity.HasIndex(x => new { x.ReleaseId, x.IdempotencyKey }).IsUnique();
+            entity.HasOne(x => x.Release).WithMany(x => x.Events).HasForeignKey(x => x.ReleaseId).OnDelete(DeleteBehavior.Restrict);
+        });
+        modelBuilder.Entity<ReleaseComponent>(entity =>
+        {
+            entity.HasKey(x => x.Id); entity.Property(x => x.ComponentNameSnapshot).HasMaxLength(160).IsRequired(); entity.Property(x => x.SourceCommitSha).HasMaxLength(128);
+            entity.Property(x => x.ArtifactVersion).HasMaxLength(200); entity.Property(x => x.ArtifactHashSha256).HasMaxLength(64); entity.Property(x => x.ArtifactIdentifier).HasMaxLength(500);
+            entity.HasIndex(x => new { x.ReleaseId, x.ProjectComponentId }).IsUnique();
+            entity.HasOne(x => x.Release).WithMany(x => x.Components).HasForeignKey(x => x.ReleaseId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne(x => x.ProjectComponent).WithMany().HasForeignKey(x => x.ProjectComponentId).OnDelete(DeleteBehavior.Restrict);
+        });
+        modelBuilder.Entity<ReleaseComponentJiraIssue>(entity =>
+        {
+            entity.HasKey(x => new { x.ReleaseComponentId, x.JiraIssueId }); entity.Property(x => x.IssueKeySnapshot).HasMaxLength(80);
+            entity.HasOne(x => x.ReleaseComponent).WithMany(x => x.JiraIssues).HasForeignKey(x => x.ReleaseComponentId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne(x => x.JiraIssue).WithMany().HasForeignKey(x => x.JiraIssueId).OnDelete(DeleteBehavior.Restrict);
+        });
+        modelBuilder.Entity<ReleaseComponentGitHubItem>(entity =>
+        {
+            entity.HasKey(x => new { x.ReleaseComponentId, x.GitHubItemId }); entity.Property(x => x.ExternalKeySnapshot).HasMaxLength(200).IsRequired();
+            entity.HasOne(x => x.ReleaseComponent).WithMany(x => x.GitHubItems).HasForeignKey(x => x.ReleaseComponentId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne(x => x.GitHubItem).WithMany().HasForeignKey(x => x.GitHubItemId).OnDelete(DeleteBehavior.Restrict);
+        });
+        modelBuilder.Entity<DeploymentAttempt>(entity =>
+        {
+            entity.HasKey(x => x.Id); entity.Property(x => x.ReleaseNameSnapshot).HasMaxLength(160).IsRequired(); entity.Property(x => x.ComponentNameSnapshot).HasMaxLength(160).IsRequired();
+            entity.Property(x => x.EnvironmentNameSnapshot).HasMaxLength(120).IsRequired(); entity.Property(x => x.SourceCommitSha).HasMaxLength(128); entity.Property(x => x.ArtifactVersion).HasMaxLength(200);
+            entity.Property(x => x.ArtifactHashSha256).HasMaxLength(64); entity.Property(x => x.ArtifactIdentifier).HasMaxLength(500); entity.Property(x => x.CreationIdempotencyKey).HasMaxLength(100).IsRequired();
+            entity.Property(x => x.CreationPayloadHash).HasMaxLength(64).IsRequired(); entity.Property(x => x.ResponsiblePerson).HasMaxLength(160).IsRequired(); entity.Property(x => x.Notes).HasMaxLength(2000);
+            entity.HasIndex(x => x.CreationIdempotencyKey).IsUnique(); entity.HasIndex(x => new { x.ReleaseComponentId, x.EnvironmentId, x.CreatedAtUtc });
+            entity.HasOne(x => x.ReleaseComponent).WithMany().HasForeignKey(x => x.ReleaseComponentId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne(x => x.Environment).WithMany().HasForeignKey(x => x.EnvironmentId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne(x => x.RollbackSourceDeployment).WithMany().HasForeignKey(x => x.RollbackSourceDeploymentId).OnDelete(DeleteBehavior.Restrict);
+        });
+        modelBuilder.Entity<DeploymentEvent>(entity =>
+        {
+            entity.HasKey(x => x.Id); entity.Property(x => x.IdempotencyKey).HasMaxLength(110).IsRequired(); entity.Property(x => x.PayloadHash).HasMaxLength(64).IsRequired();
+            entity.Property(x => x.Actor).HasMaxLength(160).IsRequired(); entity.Property(x => x.Message).HasMaxLength(2000); entity.HasIndex(x => new { x.DeploymentId, x.IdempotencyKey }).IsUnique();
+            entity.HasOne(x => x.Deployment).WithMany(x => x.Events).HasForeignKey(x => x.DeploymentId).OnDelete(DeleteBehavior.Restrict);
+        });
+        modelBuilder.Entity<DeploymentEvidence>(entity =>
+        {
+            entity.HasKey(x => x.Id); entity.Property(x => x.IdempotencyKey).HasMaxLength(100).IsRequired(); entity.Property(x => x.PayloadHash).HasMaxLength(64).IsRequired();
+            entity.Property(x => x.Label).HasMaxLength(200).IsRequired(); entity.Property(x => x.Value).HasMaxLength(2048); entity.Property(x => x.RelativePath).HasMaxLength(1024);
+            entity.Property(x => x.AddedBy).HasMaxLength(160).IsRequired(); entity.HasIndex(x => new { x.DeploymentId, x.IdempotencyKey }).IsUnique();
+            entity.HasOne(x => x.Deployment).WithMany(x => x.Evidence).HasForeignKey(x => x.DeploymentId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne(x => x.Repository).WithMany().HasForeignKey(x => x.RepositoryId).OnDelete(DeleteBehavior.Restrict);
+        });
+        modelBuilder.Entity<DeploymentVerification>(entity =>
+        {
+            entity.HasKey(x => x.Id); entity.Property(x => x.IdempotencyKey).HasMaxLength(100).IsRequired(); entity.Property(x => x.PayloadHash).HasMaxLength(64).IsRequired();
+            entity.Property(x => x.VerifiedBy).HasMaxLength(160).IsRequired(); entity.Property(x => x.ObservedArtifactVersion).HasMaxLength(200); entity.Property(x => x.ObservedArtifactHashSha256).HasMaxLength(64);
+            entity.Property(x => x.ObservedArtifactIdentifier).HasMaxLength(500); entity.Property(x => x.Notes).HasMaxLength(2000); entity.HasIndex(x => new { x.DeploymentId, x.IdempotencyKey }).IsUnique();
+            entity.HasOne(x => x.Deployment).WithMany(x => x.Verifications).HasForeignKey(x => x.DeploymentId).OnDelete(DeleteBehavior.Restrict);
+        });
+        modelBuilder.Entity<DeploymentVerificationEvidence>(entity =>
+        {
+            entity.HasKey(x => new { x.VerificationId, x.EvidenceId });
+            entity.HasOne(x => x.Verification).WithMany(x => x.Evidence).HasForeignKey(x => x.VerificationId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne(x => x.Evidence).WithMany().HasForeignKey(x => x.EvidenceId).OnDelete(DeleteBehavior.Restrict);
         });
     }
 }

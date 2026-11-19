@@ -15,6 +15,7 @@ public sealed class EfSqlScriptApplicationService(
     TimeProvider timeProvider) : ISqlScriptApplicationService
 {
     private static readonly Regex SecretPattern = new(@"(?i)(password|passwd|pwd|token|secret|api[_-]?key)\s*[:=]\s*[^\s;]+", RegexOptions.Compiled);
+    private static readonly Regex SqlBodyPattern = new(@"(?is)^\s*(?:--[^\r\n]*\r?\n\s*)*(?:SELECT\b.+\bFROM\b|INSERT\b.+\bVALUES?\b|UPDATE\b.+\bSET\b|DELETE\b.+\bFROM\b|CREATE\b.+\b(?:TABLE|INDEX|VIEW|PROCEDURE|FUNCTION|DATABASE)\b|ALTER\b.+\b(?:TABLE|DATABASE)\b|DROP\b.+\b(?:TABLE|INDEX|VIEW|DATABASE)\b|EXEC(?:UTE)?\b.+;)", RegexOptions.Compiled);
 
     public async Task<IReadOnlyCollection<SqlScriptView>> SearchAsync(Guid? projectId, Guid? componentId, Guid? repositoryId, string? text, CancellationToken ct)
     {
@@ -42,8 +43,9 @@ public sealed class EfSqlScriptApplicationService(
     public async Task<IReadOnlyCollection<SqlScriptRevisionView>> GetRevisionsAsync(Guid id, CancellationToken ct)
     {
         await using var db = await contextFactory.CreateDbContextAsync(ct);
-        return await db.SqlScriptRevisions.AsNoTracking().Where(x => x.SqlScriptId == id).OrderBy(x => x.RecordedAtUtc)
-            .Select(x => new SqlScriptRevisionView(x.Id, x.SqlScriptId, x.Sha256, x.ByteLength, x.EncodingName, x.SourcePathSnapshot, x.RecordedAtUtc)).ToListAsync(ct);
+        var revisions = await db.SqlScriptRevisions.AsNoTracking().Where(x => x.SqlScriptId == id).ToListAsync(ct);
+        return revisions.OrderBy(x => x.RecordedAtUtc)
+            .Select(x => new SqlScriptRevisionView(x.Id, x.SqlScriptId, x.Sha256, x.ByteLength, x.EncodingName, x.SourcePathSnapshot, x.RecordedAtUtc)).ToArray();
     }
 
     public async Task<SqlScriptView> RegisterAsync(RegisterSqlScriptInput input, CancellationToken ct)
@@ -248,11 +250,14 @@ public sealed class EfSqlScriptApplicationService(
             await transaction.CommitAsync(ct);
             return (await ExecutionViewsAsync(db, [previous], ct)).Single();
         }
+        var sequence = (await db.SqlScriptExecutions.AsNoTracking()
+            .Where(x => x.ReleaseSqlScriptId == input.ReleaseSqlScriptId && x.EnvironmentId == input.EnvironmentId)
+            .Select(x => x.Sequence).ToListAsync(ct)).DefaultIfEmpty(0).Max() + 1;
         var now = timeProvider.GetUtcNow();
         var execution = new SqlScriptExecution
         {
             ReleaseSqlScriptId = inclusion.Id, EnvironmentId = environment.Id, IdempotencyKey = key,
-            PayloadHash = payload, Actor = actor, CapturedAtUtc = now
+            PayloadHash = payload, Actor = actor, Sequence = sequence, CapturedAtUtc = now
         };
         execution.Events.Add(new SqlScriptExecutionEvent
         {
@@ -306,6 +311,7 @@ public sealed class EfSqlScriptApplicationService(
         var label = Required(input.Label, 200, "Evidence label");
         var addedBy = Required(input.AddedBy, 160, "Added by");
         var value = OptionalSafeText(input.Value, 2048, "Evidence value");
+        if (value is not null && SqlBodyPattern.IsMatch(value)) throw new SqlScriptValidationException("SQL statements cannot be stored as execution evidence.");
         var declaredAt = ValidDate(input.DeclaredAtUtc);
         var path = input.RelativePath is null ? null : NormalizeRelativePath(input.RelativePath);
         if (input.Kind == SqlScriptEvidenceKind.Text && string.IsNullOrWhiteSpace(value)) throw new SqlScriptValidationException("Text evidence requires a value.");
@@ -350,7 +356,8 @@ public sealed class EfSqlScriptApplicationService(
         if (repositoryId.HasValue) query = query.Where(x => x.ReleaseSqlScript!.SqlScript!.Repositories.Any(r => r.RepositoryId == repositoryId));
         if (environmentId.HasValue) query = query.Where(x => x.EnvironmentId == environmentId);
         var rows = await query.Include(x => x.Events).Include(x => x.Evidence).Include(x => x.Environment)
-            .Include(x => x.ReleaseSqlScript).ThenInclude(x => x!.SqlScript).OrderByDescending(x => x.CapturedAtUtc).Take(500).ToListAsync(ct);
+            .Include(x => x.ReleaseSqlScript).ThenInclude(x => x!.SqlScript).ToListAsync(ct);
+        rows = rows.OrderByDescending(x => x.CapturedAtUtc).Take(500).ToList();
         return await ExecutionViewsAsync(db, rows, ct);
     }
 
@@ -364,7 +371,7 @@ public sealed class EfSqlScriptApplicationService(
         var inclusions = await db.ReleaseSqlScripts.Include(x => x.Prerequisites).Where(x => x.ReleaseId == releaseId).OrderBy(x => x.Order).ToListAsync(ct);
         var executions = await db.SqlScriptExecutions.Include(x => x.Events).Where(x => x.EnvironmentId == environmentId && inclusions.Select(i => i.Id).Contains(x.ReleaseSqlScriptId)).ToListAsync(ct);
         var latestByInclusion = executions.GroupBy(x => x.ReleaseSqlScriptId).ToDictionary(g => g.Key,
-            g => g.OrderByDescending(e => e.CapturedAtUtc).ThenByDescending(e => e.Id).First());
+            g => g.OrderByDescending(e => e.Sequence).First());
         var rows = new List<SqlScriptEnvironmentRow>();
         foreach (var inclusion in inclusions)
         {
@@ -416,7 +423,7 @@ public sealed class EfSqlScriptApplicationService(
             var events = x.Events.OrderBy(e => e.Sequence).Select(EventView).ToArray();
             return new SqlScriptExecutionView(x.Id, x.ReleaseSqlScriptId, x.EnvironmentId, x.Environment?.Name ?? string.Empty,
                 x.ReleaseSqlScript?.ScriptNameSnapshot ?? string.Empty, x.ReleaseSqlScript?.Sha256Snapshot ?? string.Empty, x.Actor,
-                x.CapturedAtUtc, events.LastOrDefault()?.State ?? SqlScriptExecutionState.Planned, events, x.Evidence.OrderBy(e => e.CapturedAtUtc).Select(EvidenceView).ToArray());
+                x.Sequence, x.CapturedAtUtc, events.LastOrDefault()?.State ?? SqlScriptExecutionState.Planned, events, x.Evidence.OrderBy(e => e.CapturedAtUtc).Select(EvidenceView).ToArray());
         }).ToArray();
     }
 
@@ -440,9 +447,10 @@ public sealed class EfSqlScriptApplicationService(
             .Select(x => x.PrerequisiteReleaseSqlScriptId).ToListAsync(ct);
         foreach (var prerequisiteId in prerequisiteIds)
         {
-            var lastExecution = await db.SqlScriptExecutions.Include(x => x.Events)
+            var attempts = await db.SqlScriptExecutions.Include(x => x.Events)
                 .Where(x => x.ReleaseSqlScriptId == prerequisiteId && x.EnvironmentId == environmentId)
-                .OrderByDescending(x => x.CapturedAtUtc).ThenByDescending(x => x.Id).FirstOrDefaultAsync(ct);
+                .ToListAsync(ct);
+            var lastExecution = attempts.OrderByDescending(x => x.Sequence).FirstOrDefault();
             if (lastExecution?.Events.OrderByDescending(x => x.Sequence).FirstOrDefault()?.State != SqlScriptExecutionState.Succeeded)
                 throw new SqlScriptConflictException("All prerequisite script revisions must have a latest Succeeded declaration in this environment first.");
         }

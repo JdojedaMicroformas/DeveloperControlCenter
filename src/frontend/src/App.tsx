@@ -5,8 +5,9 @@ import { WorkSessionsPage } from './features/work-sessions/WorkSessionsPage'
 import { JiraPage } from './features/jira/JiraPage'
 import { GitHubPage } from './features/github/GitHubPage'
 import { DeploymentsPage } from './features/deployments/DeploymentsPage'
+import { SqlScriptsPage } from './features/sql-scripts/SqlScriptsPage'
 
-type Section = 'overview' | 'inventory' | 'sessions' | 'jira' | 'github' | 'deployments'
+type Section = 'overview' | 'inventory' | 'sessions' | 'jira' | 'github' | 'deployments' | 'sql-scripts'
 const navigation: { section: Section; label: string; icon: string }[] = [
   { section: 'overview', label: 'Overview', icon: '⌂' },
   { section: 'inventory', label: 'Projects & repositories', icon: '▦' },
@@ -14,8 +15,8 @@ const navigation: { section: Section; label: string; icon: string }[] = [
   { section: 'jira', label: 'Jira tasks', icon: '↗' },
   { section: 'github', label: 'GitHub', icon: '⑂' },
   { section: 'deployments', label: 'Deployments', icon: '⇢' },
+  { section: 'sql-scripts', label: 'SQL scripts', icon: '⌘' },
 ]
-const modules = ['SQL changes']
 
 function App() {
   const [section, setSection] = useState<Section>('overview')
@@ -26,7 +27,6 @@ function App() {
         <p className="nav-label">WORKSPACE</p>
         <nav aria-label="Main navigation">
           {navigation.map(item => <button type="button" key={item.section} className={`nav-item nav-button ${section === item.section ? 'active' : ''}`} onClick={() => setSection(item.section)}><span>{item.icon}</span> {item.label}</button>)}
-          {modules.map(module => <span className="nav-item muted" aria-disabled="true" key={module}><span>○</span> {module}</span>)}
         </nav>
         <div className="sidebar-foot"><span className="status-dot" /> Local workspace</div>
       </aside>
@@ -44,6 +44,7 @@ function SectionContent({ section, onNavigate }: { section: Section; onNavigate:
   if (section === 'jira') return <JiraPage />
   if (section === 'github') return <GitHubPage />
   if (section === 'deployments') return <DeploymentsPage />
+  if (section === 'sql-scripts') return <SqlScriptsPage />
   return <OverviewPage onManageInventory={() => onNavigate('inventory')} />
 }
 

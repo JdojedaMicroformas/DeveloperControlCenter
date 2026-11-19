@@ -1081,6 +1081,16 @@ namespace DeveloperControlCenter.Infrastructure.Persistence.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("CreationIdempotencyKey")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("CreationPayloadHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
                     b.Property<int>("Order")
                         .HasColumnType("INTEGER");
 
@@ -1119,6 +1129,9 @@ namespace DeveloperControlCenter.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("SqlScriptRevisionId");
 
+                    b.HasIndex("ReleaseId", "CreationIdempotencyKey")
+                        .IsUnique();
+
                     b.HasIndex("ReleaseId", "Order")
                         .IsUnique();
 
@@ -1137,6 +1150,16 @@ namespace DeveloperControlCenter.Infrastructure.Persistence.Migrations
                     b.Property<DateTimeOffset>("CreatedAtUtc")
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("IdempotencyKey")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("PayloadHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
                     b.Property<Guid>("PrerequisiteReleaseSqlScriptId")
                         .HasColumnType("TEXT");
 
@@ -1146,6 +1169,9 @@ namespace DeveloperControlCenter.Infrastructure.Persistence.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("PrerequisiteReleaseSqlScriptId");
+
+                    b.HasIndex("ReleaseSqlScriptId", "IdempotencyKey")
+                        .IsUnique();
 
                     b.HasIndex("ReleaseSqlScriptId", "PrerequisiteReleaseSqlScriptId")
                         .IsUnique();
@@ -1415,11 +1441,17 @@ namespace DeveloperControlCenter.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("ReleaseSqlScriptId")
                         .HasColumnType("TEXT");
 
+                    b.Property<int>("Sequence")
+                        .HasColumnType("INTEGER");
+
                     b.HasKey("Id");
 
                     b.HasIndex("EnvironmentId");
 
                     b.HasIndex("ReleaseSqlScriptId", "EnvironmentId", "IdempotencyKey")
+                        .IsUnique();
+
+                    b.HasIndex("ReleaseSqlScriptId", "EnvironmentId", "Sequence")
                         .IsUnique();
 
                     b.ToTable("SqlScriptExecutions");
@@ -1470,6 +1502,9 @@ namespace DeveloperControlCenter.Infrastructure.Persistence.Migrations
                     b.HasIndex("SqlScriptExecutionId", "CapturedAtUtc");
 
                     b.HasIndex("SqlScriptExecutionId", "IdempotencyKey")
+                        .IsUnique();
+
+                    b.HasIndex("SqlScriptExecutionId", "Sequence")
                         .IsUnique();
 
                     b.ToTable("SqlScriptExecutionEvents");

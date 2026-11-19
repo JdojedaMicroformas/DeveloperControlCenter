@@ -90,6 +90,7 @@ public sealed class SqlScriptExecution
     public required string IdempotencyKey { get; set; }
     public required string PayloadHash { get; set; }
     public required string Actor { get; set; }
+    public int Sequence { get; set; }
     public DateTimeOffset CapturedAtUtc { get; set; } = DateTimeOffset.UtcNow;
     public ICollection<SqlScriptExecutionEvent> Events { get; set; } = new List<SqlScriptExecutionEvent>();
     public ICollection<SqlScriptExecutionEvidence> Evidence { get; set; } = new List<SqlScriptExecutionEvidence>();

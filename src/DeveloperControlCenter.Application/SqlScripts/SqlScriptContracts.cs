@@ -25,7 +25,7 @@ public sealed record SqlScriptExecutionEventView(Guid Id, SqlScriptExecutionStat
 public sealed record SqlScriptEvidenceView(Guid Id, SqlScriptEvidenceKind Kind, string Label, string? Value, Guid? RepositoryId,
     string? RelativePath, string AddedBy, DateTimeOffset DeclaredAtUtc, DateTimeOffset CapturedAtUtc);
 public sealed record SqlScriptExecutionView(Guid Id, Guid ReleaseSqlScriptId, Guid EnvironmentId, string EnvironmentName,
-    string ScriptName, string Sha256, string Actor, DateTimeOffset CapturedAtUtc, SqlScriptExecutionState State,
+    string ScriptName, string Sha256, string Actor, int Sequence, DateTimeOffset CapturedAtUtc, SqlScriptExecutionState State,
     IReadOnlyCollection<SqlScriptExecutionEventView> Events, IReadOnlyCollection<SqlScriptEvidenceView> Evidence);
 public sealed record SqlScriptEnvironmentRow(Guid ReleaseSqlScriptId, Guid SqlScriptId, Guid RevisionId, string ScriptName,
     string Sha256, int Order, Guid EnvironmentId, string EnvironmentName, SqlScriptExecutionState? LatestState,

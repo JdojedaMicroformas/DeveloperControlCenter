@@ -24,6 +24,8 @@ public sealed class LocalSqlScriptSourceReader(IDbContextFactory<ControlCenterDb
         string repoPath;
         try { repoPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(repository.Path)); }
         catch { throw new SqlScriptSourceReadException(SqlScriptSourceState.Unavailable, "The catalogued repository path is invalid."); }
+        if (repoPath.StartsWith("\\\\", StringComparison.Ordinal))
+            throw new SqlScriptSourceReadException(SqlScriptSourceState.Unavailable, "Network repositories are not supported for SQL script scans.");
 
         var scanRoots = await db.ScanRoots.AsNoTracking().Where(x => x.IsAccessible).Select(x => x.Path).ToListAsync(ct);
         string? authorizedRootPath = null;
@@ -98,8 +100,9 @@ public sealed class LocalSqlScriptSourceReader(IDbContextFactory<ControlCenterDb
 
     private static void EnsureNoReparsePoints(string repositoryPath, string filePath)
     {
-        var relative = Path.GetRelativePath(repositoryPath, filePath);
-        var current = repositoryPath;
+        var volumeRoot = Path.GetPathRoot(repositoryPath) ?? throw new DirectoryNotFoundException();
+        var relative = Path.GetRelativePath(volumeRoot, filePath);
+        var current = volumeRoot;
         RejectReparsePoint(current);
         var segments = relative.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
         for (var i = 0; i < segments.Length; i++)

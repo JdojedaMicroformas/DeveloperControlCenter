@@ -369,35 +369,11 @@ namespace DeveloperControlCenter.Infrastructure.Persistence.Migrations
                 columns: new[] { "ProjectId", "ScriptKey" },
                 unique: true);
 
-            migrationBuilder.Sql("CREATE TRIGGER TR_SqlScriptRevisions_NoUpdate BEFORE UPDATE ON SqlScriptRevisions BEGIN SELECT RAISE(ABORT, 'SQL script revisions are immutable'); END;");
-            migrationBuilder.Sql("CREATE TRIGGER TR_SqlScriptRevisions_NoDelete BEFORE DELETE ON SqlScriptRevisions BEGIN SELECT RAISE(ABORT, 'SQL script revisions are immutable'); END;");
-            migrationBuilder.Sql("CREATE TRIGGER TR_SqlScriptExecutionEvents_NoUpdate BEFORE UPDATE ON SqlScriptExecutionEvents BEGIN SELECT RAISE(ABORT, 'SQL script execution events are immutable'); END;");
-            migrationBuilder.Sql("CREATE TRIGGER TR_SqlScriptExecutionEvents_NoDelete BEFORE DELETE ON SqlScriptExecutionEvents BEGIN SELECT RAISE(ABORT, 'SQL script execution events are immutable'); END;");
-            migrationBuilder.Sql("CREATE TRIGGER TR_SqlScriptExecutionEvidence_NoUpdate BEFORE UPDATE ON SqlScriptExecutionEvidence BEGIN SELECT RAISE(ABORT, 'SQL script execution evidence is immutable'); END;");
-            migrationBuilder.Sql("CREATE TRIGGER TR_SqlScriptExecutionEvidence_NoDelete BEFORE DELETE ON SqlScriptExecutionEvidence BEGIN SELECT RAISE(ABORT, 'SQL script execution evidence is immutable'); END;");
-            migrationBuilder.Sql("CREATE TRIGGER TR_ReleaseSqlScripts_NoInsertClosed BEFORE INSERT ON ReleaseSqlScripts WHEN (SELECT Status FROM Releases WHERE Id = NEW.ReleaseId) = 2 BEGIN SELECT RAISE(ABORT, 'Closed release SQL composition is immutable'); END;");
-            migrationBuilder.Sql("CREATE TRIGGER TR_ReleaseSqlScripts_NoUpdateClosed BEFORE UPDATE ON ReleaseSqlScripts WHEN (SELECT Status FROM Releases WHERE Id = OLD.ReleaseId) = 2 OR (SELECT Status FROM Releases WHERE Id = NEW.ReleaseId) = 2 BEGIN SELECT RAISE(ABORT, 'Closed release SQL composition is immutable'); END;");
-            migrationBuilder.Sql("CREATE TRIGGER TR_ReleaseSqlScripts_NoDeleteClosed BEFORE DELETE ON ReleaseSqlScripts WHEN (SELECT Status FROM Releases WHERE Id = OLD.ReleaseId) = 2 BEGIN SELECT RAISE(ABORT, 'Closed release SQL composition is immutable'); END;");
-            migrationBuilder.Sql("CREATE TRIGGER TR_ReleaseSqlScriptDependencies_NoInsertClosed BEFORE INSERT ON ReleaseSqlScriptDependencies WHEN (SELECT r.Status FROM Releases r JOIN ReleaseSqlScripts s ON s.ReleaseId = r.Id WHERE s.Id = NEW.ReleaseSqlScriptId) = 2 BEGIN SELECT RAISE(ABORT, 'Closed release SQL dependencies are immutable'); END;");
-            migrationBuilder.Sql("CREATE TRIGGER TR_ReleaseSqlScriptDependencies_NoUpdateClosed BEFORE UPDATE ON ReleaseSqlScriptDependencies WHEN (SELECT r.Status FROM Releases r JOIN ReleaseSqlScripts s ON s.ReleaseId = r.Id WHERE s.Id = OLD.ReleaseSqlScriptId) = 2 OR (SELECT r.Status FROM Releases r JOIN ReleaseSqlScripts s ON s.ReleaseId = r.Id WHERE s.Id = NEW.ReleaseSqlScriptId) = 2 BEGIN SELECT RAISE(ABORT, 'Closed release SQL dependencies are immutable'); END;");
-            migrationBuilder.Sql("CREATE TRIGGER TR_ReleaseSqlScriptDependencies_NoDeleteClosed BEFORE DELETE ON ReleaseSqlScriptDependencies WHEN (SELECT r.Status FROM Releases r JOIN ReleaseSqlScripts s ON s.ReleaseId = r.Id WHERE s.Id = OLD.ReleaseSqlScriptId) = 2 BEGIN SELECT RAISE(ABORT, 'Closed release SQL dependencies are immutable'); END;");
         }
 
         /// <inheritdoc />
         protected override void Down(MigrationBuilder migrationBuilder)
         {
-            migrationBuilder.Sql("DROP TRIGGER IF EXISTS TR_ReleaseSqlScriptDependencies_NoDeleteClosed;");
-            migrationBuilder.Sql("DROP TRIGGER IF EXISTS TR_ReleaseSqlScriptDependencies_NoUpdateClosed;");
-            migrationBuilder.Sql("DROP TRIGGER IF EXISTS TR_ReleaseSqlScriptDependencies_NoInsertClosed;");
-            migrationBuilder.Sql("DROP TRIGGER IF EXISTS TR_ReleaseSqlScripts_NoDeleteClosed;");
-            migrationBuilder.Sql("DROP TRIGGER IF EXISTS TR_ReleaseSqlScripts_NoUpdateClosed;");
-            migrationBuilder.Sql("DROP TRIGGER IF EXISTS TR_ReleaseSqlScripts_NoInsertClosed;");
-            migrationBuilder.Sql("DROP TRIGGER IF EXISTS TR_SqlScriptExecutionEvidence_NoDelete;");
-            migrationBuilder.Sql("DROP TRIGGER IF EXISTS TR_SqlScriptExecutionEvidence_NoUpdate;");
-            migrationBuilder.Sql("DROP TRIGGER IF EXISTS TR_SqlScriptExecutionEvents_NoDelete;");
-            migrationBuilder.Sql("DROP TRIGGER IF EXISTS TR_SqlScriptExecutionEvents_NoUpdate;");
-            migrationBuilder.Sql("DROP TRIGGER IF EXISTS TR_SqlScriptRevisions_NoDelete;");
-            migrationBuilder.Sql("DROP TRIGGER IF EXISTS TR_SqlScriptRevisions_NoUpdate;");
             migrationBuilder.DropTable(
                 name: "ReleaseSqlScriptDependencies");
 

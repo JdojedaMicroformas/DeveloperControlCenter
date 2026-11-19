@@ -419,6 +419,7 @@ public sealed class ControlCenterDbContext(DbContextOptions<ControlCenterDbConte
             entity.Property(x => x.PayloadHash).HasMaxLength(64).IsRequired();
             entity.Property(x => x.Actor).HasMaxLength(160).IsRequired();
             entity.HasIndex(x => new { x.ReleaseSqlScriptId, x.EnvironmentId, x.IdempotencyKey }).IsUnique();
+            entity.HasIndex(x => new { x.ReleaseSqlScriptId, x.EnvironmentId, x.Sequence }).IsUnique();
             entity.HasOne(x => x.ReleaseSqlScript).WithMany().HasForeignKey(x => x.ReleaseSqlScriptId).OnDelete(DeleteBehavior.Restrict);
             entity.HasOne(x => x.Environment).WithMany().HasForeignKey(x => x.EnvironmentId).OnDelete(DeleteBehavior.Restrict);
         });
@@ -430,6 +431,7 @@ public sealed class ControlCenterDbContext(DbContextOptions<ControlCenterDbConte
             entity.Property(x => x.Actor).HasMaxLength(160).IsRequired();
             entity.Property(x => x.Justification).HasMaxLength(2000);
             entity.HasIndex(x => new { x.SqlScriptExecutionId, x.IdempotencyKey }).IsUnique();
+            entity.HasIndex(x => new { x.SqlScriptExecutionId, x.Sequence }).IsUnique();
             entity.HasIndex(x => new { x.SqlScriptExecutionId, x.CapturedAtUtc });
             entity.HasOne(x => x.SqlScriptExecution).WithMany(x => x.Events).HasForeignKey(x => x.SqlScriptExecutionId).OnDelete(DeleteBehavior.Restrict);
         });

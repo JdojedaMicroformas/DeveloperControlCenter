@@ -117,6 +117,12 @@ Una versión aparece verificada solo si el intento fue declarado exitoso, la ver
 
 Las rutas principales usan `/api/deployments`: ambientes, componentes, releases, `attempts`, historial, matriz y comparación entre dos ambientes del mismo proyecto. Eventos, evidencias y verificaciones son append-only e idempotentes; reutilizar una clave con diferente contenido responde HTTP 409. Las releases cerradas no aceptan cambios y ambientes/componentes se desactivan sin eliminar historial. Las referencias de archivo son relativas a repositorios asociados y nunca se leen. Para el detalle de datos, estados y límites consulta [arquitectura de despliegues](docs/architecture/deployments.md) y [ADR 0006](docs/decisions/0006-local-deployment-control.md).
 
+## Dashboard y alertas locales (INC-07)
+
+**Dashboard** consolida señales de proyectos, Jira, GitHub, sesiones Codex, releases, despliegues y scripts SQL desde la caché local. **Alerts** muestra episodios activos y resueltos, historial, cobertura de fuentes y reglas. Abrir la pantalla consulta SQLite; la evaluación manual y programada usa la misma caché sin forzar sincronizaciones ni hacer llamadas externas.
+
+Las reglas cubren inactividad Jira/PR, CI fallido, checkpoint desactualizado, releases/scripts pendientes según intención explícita, despliegues fallidos o sin verificar, diferencias de ambientes bajo política, y conectores offline/caché vencida. `Unknown` no limpia alertas activas. Reconocer no resuelve; suprimir requiere motivo y puede expirar. Episodios y eventos históricos se conservan. Consulta [arquitectura INC-07](docs/architecture/inc-07-alerts-dashboard.md) y [ADR 0009](docs/decisions/0009-local-alerts-dashboard.md).
+
 ## Catálogo de scripts SQL (INC-06)
 
 En **SQL Scripts**, registra scripts que pertenezcan a repositorios ya inventariados, escanea una ruta relativa autorizada y asocia una revisión exacta a una release. La aplicación calcula SHA-256 de los bytes originales y persiste solo hash y metadatos; nunca guarda el cuerpo SQL. Los eventos por ambiente (`Planned`, `Started`, `Succeeded`, `Failed`, `Cancelled`, `Skipped` o `NotApplicable`) son declaraciones locales. `Skipped` exige justificación. Evidencias y eventos se anexan y una corrección crea un registro nuevo.

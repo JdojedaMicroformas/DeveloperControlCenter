@@ -50,6 +50,17 @@ public sealed class ControlCenterDbContext(DbContextOptions<ControlCenterDbConte
     public DbSet<SqlScriptExecution> SqlScriptExecutions => Set<SqlScriptExecution>();
     public DbSet<SqlScriptExecutionEvent> SqlScriptExecutionEvents => Set<SqlScriptExecutionEvent>();
     public DbSet<SqlScriptExecutionEvidence> SqlScriptExecutionEvidence => Set<SqlScriptExecutionEvidence>();
+    public DbSet<AlertRule> AlertRules => Set<AlertRule>();
+    public DbSet<AlertRuleRevision> AlertRuleRevisions => Set<AlertRuleRevision>();
+    public DbSet<ProjectAlertRuleOverride> ProjectAlertRuleOverrides => Set<ProjectAlertRuleOverride>();
+    public DbSet<AlertEvaluationRun> AlertEvaluationRuns => Set<AlertEvaluationRun>();
+    public DbSet<AlertEvaluationCursor> AlertEvaluationCursors => Set<AlertEvaluationCursor>();
+    public DbSet<AlertConditionIdentity> AlertConditionIdentities => Set<AlertConditionIdentity>();
+    public DbSet<Alert> Alerts => Set<Alert>();
+    public DbSet<AlertEvent> AlertEvents => Set<AlertEvent>();
+    public DbSet<AlertSuppression> AlertSuppressions => Set<AlertSuppression>();
+    public DbSet<ReleaseRolloutPolicy> ReleaseRolloutPolicies => Set<ReleaseRolloutPolicy>();
+    public DbSet<ReleaseRolloutComponent> ReleaseRolloutComponents => Set<ReleaseRolloutComponent>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -447,6 +458,107 @@ public sealed class ControlCenterDbContext(DbContextOptions<ControlCenterDbConte
             entity.HasIndex(x => new { x.SqlScriptExecutionId, x.IdempotencyKey }).IsUnique();
             entity.HasOne(x => x.SqlScriptExecution).WithMany(x => x.Evidence).HasForeignKey(x => x.SqlScriptExecutionId).OnDelete(DeleteBehavior.Restrict);
             entity.HasOne(x => x.Repository).WithMany().HasForeignKey(x => x.RepositoryId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<AlertRule>(entity =>
+        {
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.Code).HasMaxLength(80).UseCollation("NOCASE").IsRequired();
+            entity.Property(x => x.Name).HasMaxLength(160).IsRequired();
+            entity.Property(x => x.Description).HasMaxLength(1000).IsRequired();
+            entity.HasIndex(x => x.Code).IsUnique();
+        });
+        modelBuilder.Entity<AlertRuleRevision>(entity =>
+        {
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.ParametersJson).HasMaxLength(4000).IsRequired();
+            entity.Property(x => x.ChangedBy).HasMaxLength(160).IsRequired();
+            entity.Property(x => x.IdempotencyKey).HasMaxLength(100).IsRequired();
+            entity.Property(x => x.PayloadHash).HasMaxLength(64).IsRequired();
+            entity.HasIndex(x => new { x.AlertRuleId, x.Revision }).IsUnique();
+            entity.HasIndex(x => new { x.AlertRuleId, x.IdempotencyKey }).IsUnique();
+            entity.HasOne(x => x.AlertRule).WithMany(x => x.Revisions).HasForeignKey(x => x.AlertRuleId).OnDelete(DeleteBehavior.Restrict);
+        });
+        modelBuilder.Entity<ProjectAlertRuleOverride>(entity =>
+        {
+            entity.HasKey(x => new { x.ProjectId, x.AlertRuleId });
+            entity.HasOne(x => x.Project).WithMany().HasForeignKey(x => x.ProjectId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne(x => x.AlertRule).WithMany().HasForeignKey(x => x.AlertRuleId).OnDelete(DeleteBehavior.Cascade);
+        });
+        modelBuilder.Entity<AlertEvaluationRun>(entity =>
+        {
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.SafeError).HasMaxLength(500);
+            entity.HasIndex(x => x.StartedAtUtc);
+        });
+        modelBuilder.Entity<AlertEvaluationCursor>(entity =>
+        {
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.SourceCode).HasMaxLength(80).IsRequired();
+            entity.Property(x => x.ScopeKey).HasMaxLength(400).IsRequired();
+            entity.Property(x => x.Watermark).HasMaxLength(200);
+            entity.HasIndex(x => new { x.SourceCode, x.ScopeKey }).IsUnique();
+            entity.HasOne(x => x.LastSuccessfulRun).WithMany(x => x.Cursors).HasForeignKey(x => x.LastSuccessfulRunId).OnDelete(DeleteBehavior.SetNull);
+        });
+        modelBuilder.Entity<AlertConditionIdentity>(entity =>
+        {
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.SourceKey).HasMaxLength(300).IsRequired();
+            entity.Property(x => x.ScopeKey).HasMaxLength(300).IsRequired();
+            entity.Property(x => x.DeduplicationKey).HasMaxLength(700).IsRequired();
+            entity.HasIndex(x => x.DeduplicationKey).IsUnique();
+            entity.HasOne(x => x.AlertRule).WithMany().HasForeignKey(x => x.AlertRuleId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne(x => x.Project).WithMany().HasForeignKey(x => x.ProjectId).OnDelete(DeleteBehavior.SetNull);
+        });
+        modelBuilder.Entity<Alert>(entity =>
+        {
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.Title).HasMaxLength(200).IsRequired();
+            entity.Property(x => x.Description).HasMaxLength(2000).IsRequired();
+            entity.Property(x => x.AcknowledgedBy).HasMaxLength(160);
+            entity.Property(x => x.ResolutionReason).HasMaxLength(1000);
+            entity.HasIndex(x => new { x.ConditionIdentityId, x.Occurrence }).IsUnique();
+            entity.HasIndex(x => x.ConditionIdentityId).IsUnique().HasFilter("\"State\" IN (0, 1)");
+            entity.HasIndex(x => new { x.State, x.Severity, x.LastDetectedAtUtc });
+            entity.HasOne(x => x.ConditionIdentity).WithMany(x => x.Episodes).HasForeignKey(x => x.ConditionIdentityId).OnDelete(DeleteBehavior.Restrict);
+        });
+        modelBuilder.Entity<AlertEvent>(entity =>
+        {
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.EventKey).HasMaxLength(180).IsRequired();
+            entity.Property(x => x.PayloadHash).HasMaxLength(64).IsRequired();
+            entity.Property(x => x.Actor).HasMaxLength(160).IsRequired();
+            entity.Property(x => x.Reason).HasMaxLength(1000);
+            entity.HasIndex(x => new { x.AlertId, x.EventKey }).IsUnique();
+            entity.HasIndex(x => new { x.AlertId, x.OccurredAtUtc });
+            entity.HasOne(x => x.Alert).WithMany(x => x.Events).HasForeignKey(x => x.AlertId).OnDelete(DeleteBehavior.Restrict);
+        });
+        modelBuilder.Entity<AlertSuppression>(entity =>
+        {
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.Reason).HasMaxLength(1000).IsRequired();
+            entity.Property(x => x.CreatedBy).HasMaxLength(160).IsRequired();
+            entity.Property(x => x.IdempotencyKey).HasMaxLength(100).IsRequired();
+            entity.Property(x => x.PayloadHash).HasMaxLength(64).IsRequired();
+            entity.Property(x => x.EndReason).HasMaxLength(300);
+            entity.HasIndex(x => new { x.ConditionIdentityId, x.IdempotencyKey }).IsUnique();
+            entity.HasIndex(x => x.ConditionIdentityId).IsUnique().HasFilter("\"EndedAtUtc\" IS NULL");
+            entity.HasOne(x => x.ConditionIdentity).WithMany(x => x.Suppressions).HasForeignKey(x => x.ConditionIdentityId).OnDelete(DeleteBehavior.Restrict);
+        });
+        modelBuilder.Entity<ReleaseRolloutPolicy>(entity =>
+        {
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.Notes).HasMaxLength(1000);
+            entity.HasIndex(x => new { x.ReleaseId, x.EnvironmentId }).IsUnique();
+            entity.HasOne(x => x.Release).WithMany().HasForeignKey(x => x.ReleaseId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne(x => x.Environment).WithMany().HasForeignKey(x => x.EnvironmentId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne(x => x.CompareAgainstEnvironment).WithMany().HasForeignKey(x => x.CompareAgainstEnvironmentId).OnDelete(DeleteBehavior.Restrict);
+        });
+        modelBuilder.Entity<ReleaseRolloutComponent>(entity =>
+        {
+            entity.HasKey(x => new { x.RolloutPolicyId, x.ReleaseComponentId });
+            entity.HasOne(x => x.RolloutPolicy).WithMany(x => x.RequiredComponents).HasForeignKey(x => x.RolloutPolicyId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne(x => x.ReleaseComponent).WithMany().HasForeignKey(x => x.ReleaseComponentId).OnDelete(DeleteBehavior.Restrict);
         });
     }
 }

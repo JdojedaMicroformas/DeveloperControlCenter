@@ -57,6 +57,19 @@ La acción de salida en bandeja fue confirmada manualmente por el usuario; la au
 - No se probó en una segunda VM Windows limpia; self-contained y `PATH` restringido verifican la ausencia de dependencia observable de SDK/Node en el proceso, no sustituyen una matriz de equipos.
 - No se modificaron datos personales, `main`, `develop` ni remotos. No se añadió MSI/MSIX ni actualización automática.
 
+## STAB-02C.2 — Revalidación del ZIP 0.1.1
+
+**Resultado:** PARCIAL, detenida antes de ejecutar DCC por el control previo de conectividad.
+
+- Inicio de la verificación: árbol limpio, rama `feature/STAB-01-windows-startup`, HEAD `2c7373ff38935baa0dcafab51398e743c5abe183`; `main` y `develop` conservaban sus commits registrados en este informe.
+- El SHA-256 del ZIP 0.1.1 coincidió con el esperado: `A04D0059AEE857F0917F67142DBFC02D80BDCE1CF5D9732C1D5C90BF5C3DEDAC`. `zipfile.testzip()` devolvió `None`; contiene 435 entradas.
+- El ZIP 0.1.0 conservó SHA-256 `AB30FD7270CE5614375AC9768F877C733FE83B3FAF6C4AD43F2ADF8A14A0A431`.
+- El puerto 5191 estaba libre. Se inició un servidor HTTP mínimo en `127.0.0.1:5192`; `netstat` observó LISTENING (PID 52028), pero `curl.exe --noproxy "*" -sS -D - --max-time 5 http://127.0.0.1:5192/ -o NUL` falló con código 28 (`Failed to connect`, expiró aproximadamente a 1.01 s).
+- Según el criterio de parada, no se extrajo ni ejecutó DCC 0.1.1. No se modificó firewall, proxy, configuración global, código ni ZIP. El servidor de control temporal se detuvo y ambos puertos 5191 y 5192 quedaron libres.
+- Quedan sin ejecutar en esta ronda: extracción nueva, HTTP de `/health`, React/API, bandeja, cierre coordinado y persistencia tras reinicio. La evidencia de ejecución anterior del ZIP 0.1.1 sigue documentada en la sección STAB-02C.1 y permanece parcial.
+
+La causa no se atribuye al launcher: el entorno volvió a impedir una petición HTTP local entre procesos incluso contra el servidor de control. STAB-02C permanece **PARCIAL** hasta repetir esta certificación en una sesión Windows donde el servidor de control responda correctamente.
+
 ## STAB-02C.1 — Build limpio y reproducibilidad
 
 ### npm y restauración limpia

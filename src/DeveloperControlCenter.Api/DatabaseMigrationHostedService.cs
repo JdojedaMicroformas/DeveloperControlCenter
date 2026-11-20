@@ -7,7 +7,8 @@ namespace DeveloperControlCenter.Api;
 /// <summary>Owns the database lease for the entire host lifetime and applies migrations without risking the active database.</summary>
 public sealed class DatabaseMigrationHostedService(
     SqliteDatabaseLocation location,
-    ILogger<DatabaseMigrationHostedService> logger) : IHostedService
+    ILogger<DatabaseMigrationHostedService> logger,
+    ISqliteStartupFaultInjector faultInjector) : IHostedService
 {
     private SqliteDatabaseLock? _databaseLock;
 
@@ -65,7 +66,12 @@ public sealed class DatabaseMigrationHostedService(
             setStage("Backup");
             try
             {
-                await SqliteDatabaseBackup.CreateConsistentBackupAsync(livePath, backupPath, cancellationToken);
+                await faultInjector.ReachAsync(SqliteStartupFaultPoint.BeforeBackup, cancellationToken);
+                await SqliteDatabaseBackup.CreateConsistentBackupAsync(
+                    livePath,
+                    backupPath,
+                    cancellationToken,
+                    token => faultInjector.ReachAsync(SqliteStartupFaultPoint.DuringBackup, token));
             }
             catch (Exception exception)
             {
@@ -77,9 +83,10 @@ public sealed class DatabaseMigrationHostedService(
         try
         {
             setStage("Migration");
-            var options = new DbContextOptionsBuilder<ControlCenterDbContext>()
-                .UseSqlite(CreateConnectionString(stagingPath))
-                .Options;
+            var optionsBuilder = new DbContextOptionsBuilder<ControlCenterDbContext>().UseSqlite(CreateConnectionString(stagingPath));
+            if (faultInjector.CreateMigrationInterceptor() is { } interceptor)
+                optionsBuilder.AddInterceptors(interceptor);
+            var options = optionsBuilder.Options;
             await using (var context = new ControlCenterDbContext(options))
                 await context.Database.MigrateAsync(cancellationToken);
 
@@ -92,13 +99,16 @@ public sealed class DatabaseMigrationHostedService(
 
             SqliteConnection.ClearAllPools();
             setStage("Promotion");
+            await faultInjector.ReachAsync(SqliteStartupFaultPoint.AfterStagingValidation, cancellationToken);
             if (existed)
             {
+                await faultInjector.ReachAsync(SqliteStartupFaultPoint.BeforeFileReplace, cancellationToken);
                 if (File.Exists(livePath + "-wal") || File.Exists(livePath + "-shm"))
                     throw new IOException("SQLite sidecar files remain open; safe promotion cannot be guaranteed.");
                 if (!OperatingSystem.IsWindows())
                     throw new PlatformNotSupportedException("Atomic promotion of an existing SQLite database is enabled only on validated Windows runtime builds.");
                 File.Replace(stagingPath, livePath, null, ignoreMetadataErrors: false);
+                await faultInjector.ReachAsync(SqliteStartupFaultPoint.AfterFileReplace, cancellationToken);
             }
             else
             {

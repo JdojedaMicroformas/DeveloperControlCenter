@@ -40,6 +40,20 @@ No copiar el archivo `.db` mientras SQLite pueda tener transacciones en WAL. `Sq
 
 Para restauración manual, detener el host, crear un destino nuevo mediante backup online desde el archivo elegido, validar integridad y foreign keys, y cambiar la configuración solo después de verificar el destino. Conservar la base anterior. STAB-02A no restaura automáticamente.
 
+## Recuperación manual detallada
+
+1. Cerrar DCC normalmente y esperar a que el proceso API termine. No restaurar mientras exista el lock. No terminar un proceso durante un inicio normal salvo que esté bloqueado y se haya aceptado la interrupción.
+2. Identificar el backup con nombre `*.backup-<UTC>-<GUID>.db`. Un archivo `.staging-*` o un backup vacío dejado por una caída abrupta no se considera válido por su nombre: comprobar integridad, foreign keys, historial de migraciones y los datos esperados.
+3. Validar el candidato en solo lectura. Si `sqlite3.exe` ya está disponible, ejecutar `sqlite3.exe -readonly "<backup>" "PRAGMA integrity_check;"` y `sqlite3.exe -readonly "<backup>" "PRAGMA foreign_key_check;"`; el primer resultado debe ser `ok` y el segundo no debe devolver filas. Consultar `__EFMigrationsHistory` y verificar una muestra de registros conocida. No instalar herramientas como parte de esta recuperación.
+4. Elegir un nombre de destino nuevo que todavía no exista. Crear la copia mediante SQLite online backup (por ejemplo, `.backup '<destino-nuevo>'` desde `sqlite3.exe -readonly '<backup>'`); no copiar el `.db` con Explorer si puede haber WAL/SHM.
+5. Repetir `integrity_check`, `foreign_key_check`, historial y verificación de datos sobre el destino. Conservar el backup fuente y la base previa.
+6. Arrancar el API apuntando temporalmente a la ruta nueva usando el override `Database:PersonalPath`/`Database__PersonalPath`, con `Database:Profile=Personal` y ambiente `Production`. Mantener el API en localhost. Consultar `GET /health` y después revisar registros del proyecto. No reubicar ni reemplazar la base anterior durante la validación.
+7. Solo después de validar puede elegirse la ruta recuperada como base activa. Detener DCC antes de cualquier cambio y conservar la base previa con nombre distinto. No borrar copias de recuperación hasta confirmar el siguiente respaldo.
+
+## Inyección de fallos de certificación
+
+El API solo registra `TestingSqliteStartupFaultInjector` cuando `IHostEnvironment` y `Database:Profile` indican Testing. Los controles `Database:TestingFailurePoint` y `Database:TestingFailureMode` no habilitan puntos de fallo en Production ni Development. Los puntos son `BeforeBackup`, `DuringBackup`, `DuringMigration`, `AfterStagingValidation`, `BeforeFileReplace` y `AfterFileReplace`. El modo `Throw` prueba excepciones controladas. El modo `Pause` escribe una señal junto a la base temporal y espera; únicamente las pruebas pueden terminar ese proceso hijo. `DuringBackup` pausa después de crear el destino vacío, antes de la llamada nativa de copia; no equivale a una caída a mitad de páginas de la copia online. No se ejecutan ni se evalúan scripts SQL almacenados en el inventario.
+
 ## Diagnóstico y secretos
 
 El servicio registra la etapa y el tipo de excepción (`Directory`, `Lock`, `Integrity`, `Schema`, `Backup`, `Migration`, `Promotion`) sin ruta, cadena de conexión, SQL, contenido de datos ni credenciales. El host falla cerrado y propaga un mensaje de etapa redactado, sin la excepción interna sensible. Las claves y tokens siguen fuera de SQLite y logs.

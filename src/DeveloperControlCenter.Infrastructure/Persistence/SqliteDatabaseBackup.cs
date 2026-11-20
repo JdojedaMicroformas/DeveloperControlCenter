@@ -5,7 +5,11 @@ namespace DeveloperControlCenter.Infrastructure.Persistence;
 /// <summary>Creates a transactionally consistent SQLite snapshot, including committed WAL content.</summary>
 public static class SqliteDatabaseBackup
 {
-    public static async Task CreateConsistentBackupAsync(string sourcePath, string destinationPath, CancellationToken cancellationToken = default)
+    public static async Task CreateConsistentBackupAsync(
+        string sourcePath,
+        string destinationPath,
+        CancellationToken cancellationToken = default,
+        Func<CancellationToken, Task>? afterDestinationCreated = null)
     {
         var source = CanonicalFilePath(sourcePath, "source");
         var destination = CanonicalFilePath(destinationPath, "destination");
@@ -23,6 +27,8 @@ public static class SqliteDatabaseBackup
         {
             using (new FileStream(destination, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None))
                 destinationCreated = true;
+            if (afterDestinationCreated is not null)
+                await afterDestinationCreated(cancellationToken);
             await using var sourceConnection = new SqliteConnection(sourceBuilder.ToString());
             await using var destinationConnection = new SqliteConnection(destinationBuilder.ToString());
             await sourceConnection.OpenAsync(cancellationToken);

@@ -80,7 +80,8 @@ public sealed class SqliteIsolationTests
             try { Directory.CreateSymbolicLink(link, target); }
             catch (Exception exception) when (exception is UnauthorizedAccessException or IOException or PlatformNotSupportedException)
             {
-                return; // The local Windows account cannot create symlinks; the integration junction test covers a real reparse point.
+                System.Diagnostics.Trace.WriteLine($"Real symlink check not executed: Windows denied creation ({exception.GetType().Name}). Synthetic path rejection remains covered separately.");
+                return;
             }
             Assert.Throws<SqliteDatabaseConfigurationException>(() => SqliteDatabasePathResolver.Resolve(
                 "Testing", "Testing", Directory.GetCurrentDirectory(),

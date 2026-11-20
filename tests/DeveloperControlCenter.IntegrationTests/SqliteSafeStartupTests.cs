@@ -3,11 +3,14 @@ using DeveloperControlCenter.Domain;
 using DeveloperControlCenter.Infrastructure.Persistence;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Logging.Abstractions;
+using System.Data.Common;
 using System.Diagnostics;
 using System.Security.Cryptography;
+using System.Text;
 
 namespace DeveloperControlCenter.IntegrationTests;
 
@@ -176,6 +179,107 @@ public sealed class SqliteSafeStartupTests
         Assert.Single(Directory.GetFiles(temp.Path, "*.staging-*.db"));
     }
 
+    [Theory]
+    [InlineData(SqliteStartupFaultPoint.BeforeBackup)]
+    [InlineData(SqliteStartupFaultPoint.DuringBackup)]
+    [InlineData(SqliteStartupFaultPoint.DuringMigration)]
+    [InlineData(SqliteStartupFaultPoint.AfterStagingValidation)]
+    [InlineData(SqliteStartupFaultPoint.BeforeFileReplace)]
+    [InlineData(SqliteStartupFaultPoint.AfterFileReplace)]
+    public async Task ControlledFailureLeavesAValidatedRecoverableState(SqliteStartupFaultPoint point)
+    {
+        using var temp = new TemporaryDirectory();
+        var location = CreateLocation(temp.DatabasePath);
+        await CreateLegacyDatabaseAsync(location.AbsolutePath);
+        var originalHash = SHA256.HashData(await File.ReadAllBytesAsync(location.AbsolutePath));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => CreateService(location, new ThrowAtFault(point)).StartAsync(CancellationToken.None));
+
+        var wasPromoted = point == SqliteStartupFaultPoint.AfterFileReplace;
+        Assert.Equal(wasPromoted ? 14 : 2, await ValidateAndReadMigrationCountAsync(location.AbsolutePath, expectedProject: "fixture-project"));
+        if (wasPromoted)
+            Assert.NotEqual(originalHash, SHA256.HashData(await File.ReadAllBytesAsync(location.AbsolutePath)));
+        else
+            Assert.Equal(originalHash, SHA256.HashData(await File.ReadAllBytesAsync(location.AbsolutePath)));
+
+        var backups = Directory.GetFiles(temp.Path, "*.backup-*.db");
+        Assert.Equal(point is SqliteStartupFaultPoint.BeforeBackup or SqliteStartupFaultPoint.DuringBackup ? 0 : 1, backups.Length);
+        if (backups.Length == 1)
+            Assert.Equal(2, await ValidateAndReadMigrationCountAsync(backups[0], expectedProject: "fixture-project"));
+
+        var staging = Directory.GetFiles(temp.Path, "*.staging-*.db");
+        Assert.Equal(point is SqliteStartupFaultPoint.DuringMigration or SqliteStartupFaultPoint.AfterStagingValidation or SqliteStartupFaultPoint.BeforeFileReplace ? 1 : 0, staging.Length);
+        if (staging.Length == 1)
+        {
+            int? expectedStageMigrations = point == SqliteStartupFaultPoint.DuringMigration ? null : 14;
+            await ValidateAndReadMigrationCountAsync(staging[0], expectedProject: "fixture-project", expectedCount: expectedStageMigrations);
+        }
+
+        var backupCountBeforeRestart = backups.Length;
+        using (var api = new IsolatedApiFactory(location.AbsolutePath))
+        using (var client = api.CreateClient())
+        {
+            var health = await client.GetAsync("/health");
+            health.EnsureSuccessStatusCode();
+            Assert.Contains("Healthy", await health.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+        }
+        Assert.Equal(14, await ValidateAndReadMigrationCountAsync(location.AbsolutePath, expectedProject: "fixture-project"));
+        if (wasPromoted) Assert.Equal(backupCountBeforeRestart, Directory.GetFiles(temp.Path, "*.backup-*.db").Length);
+    }
+
+    [Theory]
+    [InlineData(SqliteStartupFaultPoint.BeforeBackup)]
+    [InlineData(SqliteStartupFaultPoint.DuringBackup)]
+    [InlineData(SqliteStartupFaultPoint.DuringMigration)]
+    [InlineData(SqliteStartupFaultPoint.AfterStagingValidation)]
+    [InlineData(SqliteStartupFaultPoint.BeforeFileReplace)]
+    [InlineData(SqliteStartupFaultPoint.AfterFileReplace)]
+    public async Task AbruptChildTerminationLeavesRecoverableFilesAndHostCanRestart(SqliteStartupFaultPoint point)
+    {
+        using var temp = new TemporaryDirectory();
+        var location = CreateLocation(temp.DatabasePath);
+        await CreateLegacyDatabaseAsync(location.AbsolutePath);
+        var originalHash = SHA256.HashData(await File.ReadAllBytesAsync(location.AbsolutePath));
+        var signalPath = location.AbsolutePath + "." + point + ".signal";
+        using var child = StartFaultingApiProcess(temp.Path, location.AbsolutePath, point);
+        try
+        {
+            await WaitForSignalOrExitAsync(child, signalPath);
+        }
+        finally
+        {
+            if (!child.HasExited) child.Kill(entireProcessTree: true);
+            await child.WaitForExitAsync();
+        }
+
+        var wasPromoted = point == SqliteStartupFaultPoint.AfterFileReplace;
+        Assert.Equal(wasPromoted ? 14 : 2, await ValidateAndReadMigrationCountAsync(location.AbsolutePath, expectedProject: "fixture-project"));
+        if (wasPromoted)
+            Assert.NotEqual(originalHash, SHA256.HashData(await File.ReadAllBytesAsync(location.AbsolutePath)));
+        else
+            Assert.Equal(originalHash, SHA256.HashData(await File.ReadAllBytesAsync(location.AbsolutePath)));
+
+        var backups = Directory.GetFiles(temp.Path, "*.backup-*.db");
+        Assert.Equal(point == SqliteStartupFaultPoint.BeforeBackup ? 0 : 1, backups.Length);
+        if (point == SqliteStartupFaultPoint.DuringBackup)
+            Assert.Equal(0, new FileInfo(backups[0]).Length);
+        if (point is not SqliteStartupFaultPoint.BeforeBackup and not SqliteStartupFaultPoint.DuringBackup)
+            Assert.Equal(2, await ValidateAndReadMigrationCountAsync(backups[0], expectedProject: "fixture-project"));
+
+        var staging = Directory.GetFiles(temp.Path, "*.staging-*.db");
+        Assert.Equal(point is SqliteStartupFaultPoint.DuringMigration or SqliteStartupFaultPoint.AfterStagingValidation or SqliteStartupFaultPoint.BeforeFileReplace ? 1 : 0, staging.Length);
+        if (staging.Length == 1)
+        {
+            int? expectedStageMigrations = point == SqliteStartupFaultPoint.DuringMigration ? null : 14;
+            await ValidateAndReadMigrationCountAsync(staging[0], expectedProject: "fixture-project", expectedCount: expectedStageMigrations);
+        }
+
+        var recovery = CreateService(location);
+        await recovery.StartAsync(CancellationToken.None);
+        await recovery.StopAsync(CancellationToken.None);
+        Assert.Equal(14, await ValidateAndReadMigrationCountAsync(location.AbsolutePath, expectedProject: "fixture-project"));
+    }
+
     [Fact]
     public async Task CorruptDatabaseIsRejectedWithoutChangingOriginal()
     {
@@ -245,7 +349,12 @@ public sealed class SqliteSafeStartupTests
         await using (var old = CreateContext(location.AbsolutePath))
         {
             await old.Database.MigrateAsync("20261118023917_InventoryFoundation");
-            old.Projects.Add(new Project { Name = "wal-preserved" });
+            old.Projects.Add(new Project
+            {
+                Name = "wal-preserved",
+                Description = FixtureProjectDescription,
+                Repositories = [new Repository { Path = "fixture/repository/path" }]
+            });
             await old.SaveChangesAsync();
             await old.Database.ExecuteSqlRawAsync("PRAGMA journal_mode=WAL;");
         }
@@ -261,14 +370,26 @@ public sealed class SqliteSafeStartupTests
             write.Parameters.AddWithValue("$updated", DateTimeOffset.UtcNow.ToString("O"));
             await write.ExecuteNonQueryAsync();
         }
+        Assert.True(File.Exists(location.AbsolutePath + "-wal"));
+        Assert.True(File.Exists(location.AbsolutePath + "-shm"));
         await Assert.ThrowsAsync<InvalidOperationException>(() => CreateService(location).StartAsync(CancellationToken.None));
 
         Assert.Single(Directory.GetFiles(temp.Path, "*.backup-*.db"));
-        await using var check = external.CreateCommand();
-        check.CommandText = "SELECT COUNT(*) FROM Projects WHERE Name='committed-wal-row'";
-        Assert.Equal(1L, Convert.ToInt64(await check.ExecuteScalarAsync()));
-        check.CommandText = "SELECT COUNT(*) FROM __EFMigrationsHistory";
-        Assert.True(Convert.ToInt64(await check.ExecuteScalarAsync()) < 14);
+        var independentStaging = Assert.Single(Directory.GetFiles(temp.Path, "*.staging-*.db"));
+        Assert.Equal(14, await ValidateAndReadMigrationCountAsync(independentStaging, expectedProject: "wal-preserved", expectedCount: 14));
+        Assert.True(File.Exists(location.AbsolutePath + "-wal"));
+        Assert.True(File.Exists(location.AbsolutePath + "-shm"));
+        await using (var check = external.CreateCommand())
+        {
+            check.CommandText = "SELECT COUNT(*) FROM Projects WHERE Name='committed-wal-row'";
+            Assert.Equal(1L, Convert.ToInt64(await check.ExecuteScalarAsync()));
+            check.CommandText = "SELECT COUNT(*) FROM __EFMigrationsHistory";
+            Assert.True(Convert.ToInt64(await check.ExecuteScalarAsync()) < 14);
+        }
+        await external.DisposeAsync();
+        var retry = CreateService(location);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => retry.StartAsync(CancellationToken.None));
+        Assert.Equal(2, await ValidateAndReadMigrationCountAsync(location.AbsolutePath, expectedProject: "wal-preserved", expectedCount: 2));
     }
 
     [Fact]
@@ -321,8 +442,113 @@ public sealed class SqliteSafeStartupTests
         using var recovered = SqliteDatabaseLock.Acquire(location);
     }
 
-    private static DatabaseMigrationHostedService CreateService(SqliteDatabaseLocation location) =>
-        new(location, NullLogger<DatabaseMigrationHostedService>.Instance);
+    private static DatabaseMigrationHostedService CreateService(SqliteDatabaseLocation location, ISqliteStartupFaultInjector? injector = null) =>
+        new(location, NullLogger<DatabaseMigrationHostedService>.Instance, injector ?? new NoopSqliteStartupFaultInjector());
+
+    private const string FixtureProjectDescription = "Synthetic STAB-02A.1 payload for content hash verification.";
+
+    private static async Task CreateLegacyDatabaseAsync(string path)
+    {
+        await using var context = CreateContext(path);
+        await context.Database.MigrateAsync("20261118023917_InventoryFoundation");
+        context.Projects.Add(new Project
+        {
+            Name = "fixture-project",
+            Description = FixtureProjectDescription,
+            Repositories = [new Repository { Path = "fixture/repository/path" }]
+        });
+        await context.SaveChangesAsync();
+        await context.Database.ExecuteSqlRawAsync("PRAGMA wal_checkpoint(TRUNCATE);");
+        await context.Database.ExecuteSqlRawAsync("PRAGMA journal_mode=DELETE;");
+    }
+
+    private static async Task<int> ValidateAndReadMigrationCountAsync(string path, string expectedProject, int? expectedCount = null)
+    {
+        await using var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = path,
+            Mode = SqliteOpenMode.ReadOnly,
+            Pooling = false,
+            ForeignKeys = true
+        }.ToString());
+        await connection.OpenAsync();
+        await using (var integrity = connection.CreateCommand())
+        {
+            integrity.CommandText = "PRAGMA integrity_check";
+            Assert.Equal("ok", Convert.ToString(await integrity.ExecuteScalarAsync()));
+        }
+        await using (var foreignKeys = connection.CreateCommand())
+        {
+            foreignKeys.CommandText = "PRAGMA foreign_key_check";
+            await using var reader = await foreignKeys.ExecuteReaderAsync();
+            Assert.False(await reader.ReadAsync());
+        }
+        await using (var content = connection.CreateCommand())
+        {
+            content.CommandText = "SELECT Description FROM Projects WHERE Name=$name";
+            content.Parameters.AddWithValue("$name", expectedProject);
+            var description = Convert.ToString(await content.ExecuteScalarAsync());
+            Assert.Equal(Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(FixtureProjectDescription))),
+                Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(description ?? string.Empty))));
+        }
+        await using (var relation = connection.CreateCommand())
+        {
+            relation.CommandText = "SELECT COUNT(*) FROM Repositories r JOIN Projects p ON p.Id=r.ProjectId WHERE p.Name=$name AND r.Path='fixture/repository/path'";
+            relation.Parameters.AddWithValue("$name", expectedProject);
+            Assert.Equal(1L, Convert.ToInt64(await relation.ExecuteScalarAsync()));
+        }
+        await using var migrationCount = connection.CreateCommand();
+        migrationCount.CommandText = "SELECT COUNT(*) FROM __EFMigrationsHistory";
+        var count = Convert.ToInt32(await migrationCount.ExecuteScalarAsync());
+        if (expectedCount.HasValue) Assert.Equal(expectedCount.Value, count);
+        return count;
+    }
+
+    private static Process StartFaultingApiProcess(string testingRoot, string databasePath, SqliteStartupFaultPoint point)
+    {
+        var repositoryRoot = FindRepositoryRoot();
+        var apiAssembly = Path.Combine(repositoryRoot, "src", "DeveloperControlCenter.Api", "bin", "Release", "net10.0", "DeveloperControlCenter.Api.dll");
+        Assert.True(File.Exists(apiAssembly), "Build the API in Release before child-process recovery certification.");
+        var process = new Process
+        {
+            StartInfo = new ProcessStartInfo
+            {
+                FileName = "dotnet",
+                WorkingDirectory = repositoryRoot,
+                UseShellExecute = false,
+                CreateNoWindow = true
+            }
+        };
+        process.StartInfo.ArgumentList.Add(apiAssembly);
+        process.StartInfo.Environment["ASPNETCORE_ENVIRONMENT"] = "Testing";
+        process.StartInfo.Environment["ASPNETCORE_URLS"] = "http://127.0.0.1:0";
+        process.StartInfo.Environment["Database__Profile"] = "Testing";
+        process.StartInfo.Environment["Database__TestingRoot"] = testingRoot;
+        process.StartInfo.Environment["Database__TestingPath"] = databasePath;
+        process.StartInfo.Environment["Database__TestingFailurePoint"] = point.ToString();
+        process.StartInfo.Environment["Database__TestingFailureMode"] = "Pause";
+        Assert.True(process.Start());
+        return process;
+    }
+
+    private static async Task WaitForSignalOrExitAsync(Process process, string signalPath)
+    {
+        var deadline = DateTimeOffset.UtcNow.AddSeconds(30);
+        while (DateTimeOffset.UtcNow < deadline)
+        {
+            if (File.Exists(signalPath)) return;
+            if (process.HasExited) throw new InvalidOperationException($"Fault-injection child exited before its signal (code {process.ExitCode}).");
+            await Task.Delay(50);
+        }
+        throw new TimeoutException("Fault-injection child did not reach the requested interruption point.");
+    }
+
+    private static string FindRepositoryRoot()
+    {
+        for (var current = new DirectoryInfo(AppContext.BaseDirectory); current is not null; current = current.Parent)
+            if (File.Exists(Path.Combine(current.FullName, "DeveloperControlCenter.sln"))) return current.FullName;
+        throw new DirectoryNotFoundException("Repository root could not be located for the isolated child process.");
+    }
 
     private static SqliteDatabaseLocation CreateLocation(string path) => new("Testing", Path.GetFullPath(path),
         new SqliteConnectionStringBuilder { DataSource = Path.GetFullPath(path), Mode = SqliteOpenMode.ReadWriteCreate, Pooling = false, ForeignKeys = true }.ToString());
@@ -345,6 +571,30 @@ public sealed class SqliteSafeStartupTests
         {
             base.Dispose(disposing);
             Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+        }
+    }
+
+    private sealed class ThrowAtFault(SqliteStartupFaultPoint point) : ISqliteStartupFaultInjector
+    {
+        public Task ReachAsync(SqliteStartupFaultPoint reached, CancellationToken cancellationToken) =>
+            reached == point ? Task.FromException(new InvalidOperationException("Controlled test interruption.")) : Task.CompletedTask;
+
+        public IInterceptor? CreateMigrationInterceptor() => point == SqliteStartupFaultPoint.DuringMigration
+            ? new MigrationMutationInterceptor(this)
+            : null;
+
+        private sealed class MigrationMutationInterceptor(ThrowAtFault owner) : DbCommandInterceptor
+        {
+            private int _triggered;
+            public override async ValueTask<int> NonQueryExecutedAsync(DbCommand command, CommandExecutedEventData eventData, int result, CancellationToken cancellationToken = default)
+            {
+                if ((command.CommandText.Contains("ALTER TABLE", StringComparison.OrdinalIgnoreCase) ||
+                     command.CommandText.Contains("CREATE TABLE", StringComparison.OrdinalIgnoreCase) ||
+                     command.CommandText.Contains("DROP TABLE", StringComparison.OrdinalIgnoreCase)) &&
+                    Interlocked.Exchange(ref _triggered, 1) == 0)
+                    await owner.ReachAsync(SqliteStartupFaultPoint.DuringMigration, cancellationToken);
+                return result;
+            }
         }
     }
 }

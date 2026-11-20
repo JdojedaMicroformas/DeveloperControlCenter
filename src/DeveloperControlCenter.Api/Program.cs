@@ -29,6 +29,15 @@ builder.Services.AddSingleton(services =>
         configuration["Database:PersonalPath"], configuration["Database:DevelopmentPath"],
         configuration["Database:TestingPath"], configuration["Database:TestingRoot"]);
 });
+builder.Services.AddSingleton<ISqliteStartupFaultInjector>(services =>
+{
+    var environment = services.GetRequiredService<IHostEnvironment>();
+    if (!environment.IsEnvironment("Testing")) return new NoopSqliteStartupFaultInjector();
+    return new TestingSqliteStartupFaultInjector(
+        services.GetRequiredService<IConfiguration>(),
+        environment,
+        services.GetRequiredService<SqliteDatabaseLocation>());
+});
 builder.Services.AddDbContextFactory<ControlCenterDbContext>((services, options) =>
 {
     var databaseLocation = services.GetRequiredService<SqliteDatabaseLocation>();

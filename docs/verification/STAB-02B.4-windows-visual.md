@@ -1,9 +1,9 @@
 # STAB-02B.4 — Certificación Windows de launcher y UI
 
-**Resultado:** PARCIAL. STAB-02B permanece abierto.  
-**Rama:** `feature/STAB-01-windows-startup`.  
-**Commit de entrada:** `62af92b2b6cb5e86e0172992f36b2b64528a9de3`.  
-**main/develop:** sin cambios durante la certificación.  
+**Resultado:** PARCIAL. STAB-02B permanece abierto.
+**Rama:** `feature/STAB-01-windows-startup`.
+**Commit de entrada:** `62af92b2b6cb5e86e0172992f36b2b64528a9de3`.
+**main/develop:** sin cambios durante la certificación.
 **Remotos:** ninguno.
 
 ## Preparación y aislamiento

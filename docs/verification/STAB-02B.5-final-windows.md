@@ -1,6 +1,6 @@
 # STAB-02B.5 — Certificación final de cierre y persistencia
 
-**Resultado:** PARCIAL; STAB-02B permanece abierto.
+**Resultado:** COMPLETO; STAB-02B está cerrado.
 **Fecha:** 20/11/2026.
 **Rama:** `feature/STAB-01-windows-startup`.
 **Commit de entrada:** `f834e38`.

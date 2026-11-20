@@ -1,10 +1,10 @@
 # STAB-02B.2 — Diagnóstico de inicio del launcher
 
-**Resultado:** PARCIAL.  
-**Rama:** `feature/STAB-01-windows-startup`.  
-**Base revisada:** `5d3008f`.  
-**Fecha:** 2026-11-19/20 UTC.  
-**main/develop:** sin cambios.  
+**Resultado:** PARCIAL.
+**Rama:** `feature/STAB-01-windows-startup`.
+**Base revisada:** `5d3008f`.
+**Fecha:** 2026-11-19/20 UTC.
+**main/develop:** sin cambios.
 **Remotos:** ninguno.
 
 ## Preservación

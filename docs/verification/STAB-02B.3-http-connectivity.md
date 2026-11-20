@@ -1,9 +1,9 @@
 # STAB-02B.3 — Conectividad HTTP del launcher publicado
 
-**Resultado:** COMPLETO para arranque y conectividad HTTP del EXE publicado. La bandeja no tuvo certificación visual.  
-**Rama:** `feature/STAB-01-windows-startup`.  
-**HEAD de entrada:** `2776b932a2e92b59f086c6f9b9fce94f490bf1c8`.  
-**main/develop:** sin cambios.  
+**Resultado:** COMPLETO para arranque y conectividad HTTP del EXE publicado. La bandeja no tuvo certificación visual.
+**Rama:** `feature/STAB-01-windows-startup`.
+**HEAD de entrada:** `2776b932a2e92b59f086c6f9b9fce94f490bf1c8`.
+**main/develop:** sin cambios.
 **Remotos:** ninguno.
 
 ## Causa raíz confirmada

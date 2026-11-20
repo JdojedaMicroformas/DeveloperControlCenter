@@ -1,11 +1,11 @@
 # STAB-02C — Certificación portable Windows x64
 
 **Estado:** COMPLETO. El build limpio, el ZIP 0.1.1, la certificación manual HTTP/persistencia y la validación SQLite de solo lectura están documentados.
-**Fecha:** 20/11/2026.  
-**Rama:** `feature/STAB-01-windows-startup`.  
-**Commit base de empaquetado:** `f5aa77e`.  
-**Versión:** `0.1.0` (`win-x64`, self-contained).  
-**main/develop:** sin cambios.  
+**Fecha:** 20/11/2026.
+**Rama:** `feature/STAB-01-windows-startup`.
+**Commit base de empaquetado:** `f5aa77e`.
+**Versión:** `0.1.0` (`win-x64`, self-contained).
+**main/develop:** sin cambios.
 **Remotos:** ninguno.
 
 ## ZIP

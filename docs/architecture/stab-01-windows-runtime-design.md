@@ -1,7 +1,7 @@
 # STAB-01 — Arranque, persistencia y configuración inicial en Windows
 
-**Estado:** diseño para revisión; todavía no aprobado para implementación.  
-**Fecha de auditoría:** 2026-11-19.  
+**Estado:** diseño para revisión; todavía no aprobado para implementación.
+**Fecha de auditoría:** 2026-11-19.
 **Rama de trabajo:** `feature/STAB-01-windows-startup`, creada desde el merge de INC-07 en `develop` (`9226fde`).
 
 ## 1. Resultado de la verificación Git
@@ -221,4 +221,3 @@ No duplicar los formularios existentes. Al primer inicio, Overview puede mostrar
 - **Inventario/integraciones:** test de arranque no recorre roots ni ejecuta comandos de repositorios; conectores permanecen local/offline hasta acción programada/solicitada según regla aprobada.
 
 **Criterio de cierre de STAB-02:** el flujo inicial permite abrir UI desde el launcher, ver estado local, operar el inventario, configurar opcionalmente Jira/GitHub, cerrar y reiniciar sin perder datos; la migración/backup se puede recuperar; solo escucha en localhost; suite .NET/React y pruebas Windows publicadas pasan. STAB-02 no implica nuevas conexiones, servicios Windows, instalador ni actualizador en línea.
-

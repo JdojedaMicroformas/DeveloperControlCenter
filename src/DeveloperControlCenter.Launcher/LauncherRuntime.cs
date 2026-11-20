@@ -1,6 +1,9 @@
 using System.Diagnostics;
 using DeveloperControlCenter.Api;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 
 namespace DeveloperControlCenter.Launcher;
@@ -10,48 +13,74 @@ internal sealed class LauncherRuntime
     private WebApplication? _host;
     private InstancePipeServer? _pipeServer;
 
+    public string StartupStage { get; private set; } = "host-composition";
+    public bool HostStarted { get; private set; }
+    public bool HostReady => _host?.Services.GetService<HostReadiness>()?.IsReady ?? false;
+    public bool DatabaseLockHeld => _host?.Services.GetService<HostReadiness>()?.DatabaseLockHeld ?? false;
+    public IReadOnlyCollection<string> ListenerAddresses =>
+        _host?.Services.GetService<IServer>()?.Features.Get<IServerAddressesFeature>()?.Addresses.ToArray() ?? [];
+
+    public void SetStartupStage(string stage) => StartupStage = stage;
+
     public async Task StartAsync(string pipeName, CancellationToken cancellationToken)
     {
+        StartupStage = "host-composition";
         _host = ApiHost.Build([], new ApiHostOptions(
             LauncherMode: true,
             LoopbackPort: LauncherIdentity.Port,
             ContentRootPath: AppContext.BaseDirectory,
             EnvironmentName: Environments.Production));
 
+        StartupStage = "host-start";
         await _host.StartAsync(cancellationToken);
-        using var client = new HttpClient(new SocketsHttpHandler { UseProxy = false })
-        {
-            Timeout = TimeSpan.FromSeconds(3)
-        };
-        using var response = await client.GetAsync(LauncherIdentity.LocalUrl + "health", cancellationToken);
-        if (!response.IsSuccessStatusCode)
-            throw new InvalidOperationException("The local application did not become ready.");
+
+        HostStarted = true;
+        StartupStage = "host-readiness";
+        if (!HostReady)
+            throw new InvalidOperationException("The ASP.NET Core host did not report completed local database initialization.");
+        if (!ListenerAddresses.Contains(LauncherIdentity.LocalUrl.TrimEnd('/'), StringComparer.OrdinalIgnoreCase))
+            throw new InvalidOperationException("The ASP.NET Core host did not bind the configured loopback listener.");
+        StartupStage = "instance-pipe";
         _pipeServer = new InstancePipeServer(pipeName, OpenBrowser);
         _pipeServer.Start();
+        StartupStage = "ready";
+        StartupDiagnosticLog.Record("ready", StartupStage, "launcher-runtime", this);
     }
 
     public async Task StopAsync()
     {
+        Exception? shutdownFailure = null;
+        StartupStage = "stop-instance-pipe";
         if (_pipeServer is not null)
         {
-            await _pipeServer.StopAsync();
-            _pipeServer = null;
+            try { await _pipeServer.StopAsync(); }
+            catch (Exception exception) { shutdownFailure = exception; }
+            finally { _pipeServer = null; }
         }
 
         if (_host is not null)
         {
+            StartupStage = "stop-host";
             try
             {
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
                 await _host.StopAsync(timeout.Token);
             }
             catch (OperationCanceledException) { }
+            catch (Exception exception) { shutdownFailure ??= exception; }
             finally
             {
-                await _host.DisposeAsync();
-                _host = null;
+                try { await _host.DisposeAsync(); }
+                catch (Exception exception) { shutdownFailure ??= exception; }
+                finally
+                {
+                    _host = null;
+                    HostStarted = false;
+                }
             }
         }
+        StartupStage = "stopped";
+        if (shutdownFailure is not null) throw new InvalidOperationException("A local runtime component failed to stop cleanly.", shutdownFailure);
     }
 
     public static void OpenBrowser()

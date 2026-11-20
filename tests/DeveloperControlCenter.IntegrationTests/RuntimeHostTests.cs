@@ -193,6 +193,39 @@ public sealed class ProductionOpenApiTests
     }
 }
 
+public sealed class ProductionLauncherHostTests
+{
+    [Fact]
+    public async Task Production_launcher_host_serves_health_on_loopback()
+    {
+        var root = TestingSqliteDatabase.CreateRoot("dcc-production-launcher-host");
+        var database = Path.Combine(root, "isolated-personal.db");
+        try
+        {
+            var args = new[] { "--Database:Profile=Personal", $"--Database:PersonalPath={database}" };
+            await using var app = ApiHost.Build(args, new ApiHostOptions(
+                LauncherMode: true,
+                LoopbackPort: 5191,
+                ContentRootPath: root,
+                EnvironmentName: "Production"));
+            await app.StartAsync();
+            try
+            {
+                using var handler = new SocketsHttpHandler { UseProxy = false };
+                using var client = new HttpClient(handler) { BaseAddress = new Uri("http://127.0.0.1:5191") };
+                Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/health")).StatusCode);
+                Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/openapi/v1.json")).StatusCode);
+            }
+            finally { await app.StopAsync(); }
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+}
+
 public sealed class ProductionRuntimeFactory : WebApplicationFactory<Program>
 {
     private readonly string _root = TestingSqliteDatabase.CreateRoot("dcc-production-host");

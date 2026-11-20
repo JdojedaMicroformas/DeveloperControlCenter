@@ -21,12 +21,14 @@ public sealed class DatabaseMigrationHostedService(
             SqliteDatabasePathResolver.PrepareDatabaseDirectory(location);
             stage = "Lock";
             _databaseLock = SqliteDatabaseLock.Acquire(location);
+            readiness.MarkDatabaseLockAcquired();
             return Task.CompletedTask;
         }
         catch (Exception exception)
         {
             _databaseLock?.Dispose();
             _databaseLock = null;
+            readiness.MarkDatabaseLockReleased();
             readiness.MarkFailed();
             logger.LogError("SQLite startup stopped at stage {Stage}; failure type {FailureType}. Sensitive details were omitted.", stage, exception.GetType().Name);
             throw new InvalidOperationException($"SQLite startup stopped safely at stage {stage}. The active database was not automatically restored.");
@@ -47,6 +49,7 @@ public sealed class DatabaseMigrationHostedService(
         {
             _databaseLock?.Dispose();
             _databaseLock = null;
+            readiness.MarkDatabaseLockReleased();
             readiness.MarkFailed();
             logger.LogError("SQLite startup stopped at stage {Stage}; failure type {FailureType}. Sensitive details were omitted.", stage, exception.GetType().Name);
             throw new InvalidOperationException($"SQLite startup stopped safely at stage {stage}. The active database was not automatically restored.");
@@ -59,6 +62,7 @@ public sealed class DatabaseMigrationHostedService(
     {
         _databaseLock?.Dispose();
         _databaseLock = null;
+        readiness.MarkDatabaseLockReleased();
         readiness.MarkFailed();
         return Task.CompletedTask;
     }
@@ -69,6 +73,7 @@ public sealed class DatabaseMigrationHostedService(
     {
         _databaseLock?.Dispose();
         _databaseLock = null;
+        readiness.MarkDatabaseLockReleased();
         readiness.MarkFailed();
     }
 

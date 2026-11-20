@@ -1,16 +1,191 @@
 using DeveloperControlCenter.Infrastructure.Persistence;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 
 namespace DeveloperControlCenter.Api;
 
-/// <summary>Applies the configured database migrations during host startup, after host configuration is finalized.</summary>
-public sealed class DatabaseMigrationHostedService(IDbContextFactory<ControlCenterDbContext> contextFactory) : IHostedService
+/// <summary>Owns the database lease for the entire host lifetime and applies migrations without risking the active database.</summary>
+public sealed class DatabaseMigrationHostedService(
+    SqliteDatabaseLocation location,
+    ILogger<DatabaseMigrationHostedService> logger) : IHostedService
 {
+    private SqliteDatabaseLock? _databaseLock;
+
     public async Task StartAsync(CancellationToken cancellationToken)
     {
-        await using var database = await contextFactory.CreateDbContextAsync(cancellationToken);
-        await database.Database.MigrateAsync(cancellationToken);
+        var stage = "Directory";
+        try
+        {
+            SqliteDatabasePathResolver.PrepareDatabaseDirectory(location);
+            stage = "Lock";
+            _databaseLock = SqliteDatabaseLock.Acquire(location);
+            await InitializeSafelyAsync(cancellationToken, value => stage = value);
+        }
+        catch (Exception exception)
+        {
+            _databaseLock?.Dispose();
+            _databaseLock = null;
+            logger.LogError("SQLite startup stopped at stage {Stage}; failure type {FailureType}. Sensitive details were omitted.", stage, exception.GetType().Name);
+            throw new InvalidOperationException($"SQLite startup stopped safely at stage {stage}. The active database was not automatically restored.");
+        }
     }
 
-    public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    public Task StopAsync(CancellationToken cancellationToken)
+    {
+        _databaseLock?.Dispose();
+        _databaseLock = null;
+        return Task.CompletedTask;
+    }
+
+    private async Task InitializeSafelyAsync(CancellationToken cancellationToken, Action<string> setStage)
+    {
+        var livePath = location.AbsolutePath;
+        var existed = File.Exists(livePath);
+        if (existed)
+        {
+            setStage("Integrity");
+            await ValidateDatabaseAsync(livePath, cancellationToken);
+            setStage("Schema");
+            if (!await HasMigrationHistoryAsync(livePath, cancellationToken))
+                throw new InvalidOperationException("An existing SQLite file has no recognized migration history.");
+            var (applied, known) = await ReadMigrationStateAsync(livePath, cancellationToken);
+            var unknown = applied.Except(known, StringComparer.Ordinal).ToArray();
+            if (unknown.Length != 0)
+                throw new InvalidOperationException("The SQLite database schema is newer than this application or contains unknown migrations.");
+            if (applied.Count == known.Count) return;
+        }
+
+        var stamp = DateTimeOffset.UtcNow.ToString("yyyyMMddTHHmmssfffffffZ");
+        var directory = Path.GetDirectoryName(livePath)!;
+        var backupPath = Path.Combine(directory, $"{Path.GetFileName(livePath)}.backup-{stamp}-{Guid.NewGuid():N}.db");
+        var stagingPath = Path.Combine(directory, $"{Path.GetFileName(livePath)}.staging-{Guid.NewGuid():N}.db");
+
+        if (existed)
+        {
+            setStage("Backup");
+            try
+            {
+                await SqliteDatabaseBackup.CreateConsistentBackupAsync(livePath, backupPath, cancellationToken);
+            }
+            catch (Exception exception)
+            {
+                throw new InvalidOperationException("A validated online SQLite backup could not be created; the active database was left unchanged.", exception);
+            }
+            await SqliteDatabaseBackup.CreateConsistentBackupAsync(backupPath, stagingPath, cancellationToken);
+        }
+
+        try
+        {
+            setStage("Migration");
+            var options = new DbContextOptionsBuilder<ControlCenterDbContext>()
+                .UseSqlite(CreateConnectionString(stagingPath))
+                .Options;
+            await using (var context = new ControlCenterDbContext(options))
+                await context.Database.MigrateAsync(cancellationToken);
+
+            setStage("Integrity");
+            await ValidateDatabaseAsync(stagingPath, cancellationToken);
+            var (stagedApplied, stagedKnown) = await ReadMigrationStateAsync(stagingPath, cancellationToken);
+            if (stagedApplied.Count != stagedKnown.Count || stagedApplied.Except(stagedKnown, StringComparer.Ordinal).Any())
+                throw new InvalidOperationException("The staged SQLite database did not reach the expected migration state.");
+            if (existed) await EnsureDataPreservedAsync(backupPath, stagingPath, cancellationToken);
+
+            SqliteConnection.ClearAllPools();
+            setStage("Promotion");
+            if (existed)
+            {
+                if (File.Exists(livePath + "-wal") || File.Exists(livePath + "-shm"))
+                    throw new IOException("SQLite sidecar files remain open; safe promotion cannot be guaranteed.");
+                if (!OperatingSystem.IsWindows())
+                    throw new PlatformNotSupportedException("Atomic promotion of an existing SQLite database is enabled only on validated Windows runtime builds.");
+                File.Replace(stagingPath, livePath, null, ignoreMetadataErrors: false);
+            }
+            else
+            {
+                File.Move(stagingPath, livePath);
+            }
+        }
+        catch
+        {
+            SqliteConnection.ClearAllPools();
+            // Keep successful backups and staging files for diagnosis/recovery. Never restore automatically.
+            throw;
+        }
+    }
+
+    private async Task<(HashSet<string> Applied, HashSet<string> Known)> ReadMigrationStateAsync(string path, CancellationToken ct)
+    {
+        var options = new DbContextOptionsBuilder<ControlCenterDbContext>().UseSqlite(CreateConnectionString(path)).Options;
+        await using var context = new ControlCenterDbContext(options);
+        var applied = (await context.Database.GetAppliedMigrationsAsync(ct)).ToHashSet(StringComparer.Ordinal);
+        var known = context.Database.GetMigrations().ToHashSet(StringComparer.Ordinal);
+        return (applied, known);
+    }
+
+    private static async Task<bool> HasMigrationHistoryAsync(string path, CancellationToken ct)
+    {
+        await using var connection = new SqliteConnection(CreateConnectionString(path, readOnly: true));
+        await connection.OpenAsync(ct);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='__EFMigrationsHistory')";
+        return Convert.ToInt64(await command.ExecuteScalarAsync(ct)) == 1;
+    }
+
+    private static async Task ValidateDatabaseAsync(string path, CancellationToken ct)
+    {
+        await using var connection = new SqliteConnection(CreateConnectionString(path, readOnly: true));
+        await connection.OpenAsync(ct);
+        await using (var integrity = connection.CreateCommand())
+        {
+            integrity.CommandText = "PRAGMA integrity_check";
+            var result = Convert.ToString(await integrity.ExecuteScalarAsync(ct));
+            if (!string.Equals(result, "ok", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("SQLite integrity validation failed.");
+        }
+        await using (var foreignKeys = connection.CreateCommand())
+        {
+            foreignKeys.CommandText = "PRAGMA foreign_key_check";
+            await using var reader = await foreignKeys.ExecuteReaderAsync(ct);
+            if (await reader.ReadAsync(ct)) throw new InvalidDataException("SQLite foreign key validation failed.");
+        }
+    }
+
+    private static async Task EnsureDataPreservedAsync(string backupPath, string stagedPath, CancellationToken ct)
+    {
+        await using var before = new SqliteConnection(CreateConnectionString(backupPath, readOnly: true));
+        await using var after = new SqliteConnection(CreateConnectionString(stagedPath, readOnly: true));
+        await before.OpenAsync(ct);
+        await after.OpenAsync(ct);
+        var tables = new List<string>();
+        await using (var command = before.CreateCommand())
+        {
+            command.CommandText = "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name <> '__EFMigrationsHistory'";
+            await using var reader = await command.ExecuteReaderAsync(ct);
+            while (await reader.ReadAsync(ct)) tables.Add(reader.GetString(0));
+        }
+        foreach (var table in tables)
+        {
+            await using var countBefore = before.CreateCommand();
+            countBefore.CommandText = $"SELECT COUNT(*) FROM \"{table.Replace("\"", "\"\"")}\"";
+            var oldCount = Convert.ToInt64(await countBefore.ExecuteScalarAsync(ct));
+            await using var exists = after.CreateCommand();
+            exists.CommandText = "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=$name)";
+            exists.Parameters.AddWithValue("$name", table);
+            if (Convert.ToInt64(await exists.ExecuteScalarAsync(ct)) != 1)
+                throw new InvalidDataException("A table with existing records is missing from the staged database.");
+            await using var countAfter = after.CreateCommand();
+            countAfter.CommandText = $"SELECT COUNT(*) FROM \"{table.Replace("\"", "\"\"")}\"";
+            if (Convert.ToInt64(await countAfter.ExecuteScalarAsync(ct)) < oldCount)
+                throw new InvalidDataException("The staged migration reduced a table's existing record count.");
+        }
+    }
+
+    private static string CreateConnectionString(string path, bool readOnly = false) => new SqliteConnectionStringBuilder
+    {
+        DataSource = path,
+        Mode = readOnly ? SqliteOpenMode.ReadOnly : SqliteOpenMode.ReadWriteCreate,
+        Cache = SqliteCacheMode.Private,
+        Pooling = false,
+        ForeignKeys = true
+    }.ToString();
 }

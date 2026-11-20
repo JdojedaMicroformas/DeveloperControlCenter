@@ -17,6 +17,9 @@ dist/
 *.sqlite
 *.sqlite3
 *.log
+*.backup-*.db
+*.staging-*.db
+*.dcc-*.lock
 
 # Local configuration and secrets
 .env

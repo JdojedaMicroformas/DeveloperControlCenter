@@ -156,6 +156,28 @@ public static class SqliteDatabasePathResolver
         return new SqliteDatabaseLocation(profile, absolutePath, connectionString);
     }
 
+    /// <summary>Creates a database parent directory without following pre-existing junctions and verifies that it is writable.</summary>
+    public static void PrepareDatabaseDirectory(SqliteDatabaseLocation location)
+    {
+        var directory = Path.GetDirectoryName(location.AbsolutePath)
+            ?? throw new SqliteDatabaseConfigurationException("The SQLite database must have a parent directory.");
+        try
+        {
+            EnsureNoReparsePoints(directory);
+            Directory.CreateDirectory(directory);
+            EnsureNoReparsePoints(directory);
+            var probe = Path.Combine(directory, $".dcc-write-check-{Guid.NewGuid():N}.tmp");
+            using (new FileStream(probe, FileMode.CreateNew, FileAccess.Write, FileShare.None)) { }
+            File.Delete(probe);
+            EnsureNoReparsePoints(location.AbsolutePath);
+        }
+        catch (SqliteDatabaseConfigurationException) { throw; }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            throw new SqliteDatabaseConfigurationException($"SQLite database directory is unavailable or not writable ({exception.GetType().Name}).");
+        }
+    }
+
     private static void EnsurePathsAreDistinct(params string[] paths)
     {
         for (var left = 0; left < paths.Length; left++)

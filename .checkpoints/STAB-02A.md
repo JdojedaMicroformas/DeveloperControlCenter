@@ -1,0 +1,17 @@
+# Checkpoint — STAB-02A persistencia segura SQLite
+
+- Rama: `feature/STAB-01-windows-startup`. `main` y `develop` no fueron modificadas; no se configuraron remotos.
+- Implementado: preparación segura de directorios SQLite, comprobación de escritura, rechazo de reparse points, lock por ruta absoluta canónica durante toda la vida del host y coordinación de migraciones desde el arranque directo del API.
+- Personal conserva `%LOCALAPPDATA%\DeveloperControlCenter\personal.db`. La prueba Personal inyectó un `LocalAppData` temporal y verificó que solo se creó el directorio; no se creó ni abrió la base personal real.
+- Development y Testing conservaron sus rutas/configuraciones. Todas las pruebas nuevas usan SQLite bajo directorios GUID temporales; las pruebas de API utilizan perfil Testing aislado.
+- Migración de base nueva: se prepara y valida una base staging, y se mueve al destino solo al terminar correctamente.
+- Migración pendiente: se crea backup online exclusivo, se valida, se migra una copia de trabajo, se revisan historial, integridad, foreign keys y conservación de conteos de tablas, y se promueve con `File.Replace` en Windows. La prueba verificó conservación de un proyecto existente.
+- Base actualizada: arranca sin backup. Esquema futuro, archivo corrupto o base sin historial reconocido detienen el inicio antes de promover o mutar la base activa.
+- Backup y WAL: prueba con transacción confirmada en WAL fue respaldada mediante online backup. Con otra conexión manteniendo sidecars, la promoción se detuvo después de preservar el backup. No se borran manualmente `-wal`/`-shm`; no hay restauración automática ni limpieza de backups exitosos.
+- Fallo de migración staged (columna incompatible): la base fuente mantuvo su hash, y backup/staging quedaron disponibles. Destino de backup ya existente: rechazo sin alterarlo ni cambiar el origen.
+- Locks: la segunda instancia sobre la misma base fue rechazada, rutas distintas operaron con locks distintos, el cierre liberó el lock y una prueba Windows terminó abruptamente el proceso dueño y verificó recuperación. Dos hosts HTTP directos sobre la misma base también demostraron exclusión.
+- Logging: solo se registra etapa y tipo de error; el host devuelve una excepción redactada sin excepción interna, rutas, SQL ni cadena de conexión.
+- Limitación: el test de symlink/junction ya existente intenta crear el reparse point, pero omite el caso si la cuenta Windows no tiene privilegios. El rechazo de reparse points está implementado; una creación real de symlink/junction no quedó certificada en este entorno. Tampoco se simularon ACL de solo lectura en LocalAppData; se probó el fallo de directorio inválido.
+- No se aplicaron migraciones a bases persistentes y no se ejecutó SQL Server. Sin launcher ni cambios de esquema.
+- Validaciones finales: `dotnet build DeveloperControlCenter.sln -c Release --no-restore -m:1` correcto, 0 advertencias y 0 errores; `dotnet test DeveloperControlCenter.sln -c Release --no-restore -m:1` correcto (41 unitarias + 80 integración = 121); `dotnet ef migrations has-pending-model-changes` indica modelo al día; `git diff --check` sin errores de whitespace. EF CLI 10.0.9 advierte que el runtime es 10.0.13; no se actualizó herramienta global.
+- Resultado: PARCIAL. La mitigación se probó para creación, migración, fallos, backup/WAL y exclusión de instancias. El reparse point real permanece sin certificar porque Windows puede denegar su creación a esta cuenta; las ACL de solo lectura tampoco se ejercitaron con una ACL real.

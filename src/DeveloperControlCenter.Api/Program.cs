@@ -20,14 +20,18 @@ builder.Logging.ClearProviders();
 builder.Logging.AddConsole();
 builder.Services.ConfigureHttpJsonOptions(options => options.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
 builder.Services.AddOpenApi();
-builder.Services.AddDbContextFactory<ControlCenterDbContext>((services, options) =>
+builder.Services.AddSingleton(services =>
 {
     var configuration = services.GetRequiredService<IConfiguration>();
     var environment = services.GetRequiredService<IHostEnvironment>();
-    var databaseLocation = SqliteDatabasePathResolver.Resolve(
+    return SqliteDatabasePathResolver.Resolve(
         configuration["Database:Profile"], environment.EnvironmentName, environment.ContentRootPath,
         configuration["Database:PersonalPath"], configuration["Database:DevelopmentPath"],
         configuration["Database:TestingPath"], configuration["Database:TestingRoot"]);
+});
+builder.Services.AddDbContextFactory<ControlCenterDbContext>((services, options) =>
+{
+    var databaseLocation = services.GetRequiredService<SqliteDatabaseLocation>();
     options.UseSqlite(databaseLocation.ConnectionString);
 });
 builder.Services.AddHostedService<DatabaseMigrationHostedService>();

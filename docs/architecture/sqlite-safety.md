@@ -1,21 +1,49 @@
-# Rutas, migraciones y respaldo SQLite
+# Rutas, locks, migraciones y respaldo SQLite
 
-## Perfiles
+## Perfiles y selección de ruta
 
-| Perfil | Ambiente requerido | Ruta base | Uso |
+| Perfil | Ambiente requerido | Ruta | Política |
 |---|---|---|---|
-| `Development` | `Development` | `developer-control-center.db` relativo al content root de API | Trabajo local de desarrollo |
-| `Personal` | `Production` | `%LOCALAPPDATA%\DeveloperControlCenter\personal.db` | Datos personales persistentes |
-| `Testing` | `Testing` | Archivo absoluto dentro de un directorio GUID nuevo, hijo directo de `%TEMP%` | Tests, TestHost y certificaciones |
+| `Development` | `Development` | `developer-control-center.db` bajo el content root de API, salvo override existente | Configuración conservada |
+| `Personal` | `Production` | `%LOCALAPPDATA%\DeveloperControlCenter\personal.db` | Ruta existente conservada; el directorio se crea en el primer inicio |
+| `Testing` | `Testing` | Archivo absoluto dentro de un directorio GUID nuevo, hijo directo de `%TEMP%` | Obligatoriamente aislado por host/prueba |
 
-Testing exige configurar `Database:Profile`, `Database:TestingRoot` y `Database:TestingPath`. La aplicación comprueba que la carpeta exista, tenga sufijo GUID, que el archivo quede dentro de ella, que no se aliasen las rutas Personal/Development y que ningún elemento de ruta existente sea symlink/junction. El host de pruebas debe generar la carpeta y la ruta antes de iniciarse. Si falta una condición, no se crea contexto ni se ejecuta migración.
+`Database:Profile` debe ser explícito; no se admite `ConnectionStrings:ControlCenter`. Testing exige `Database:TestingRoot` y `Database:TestingPath` absolutos, existentes y dentro de un root GUID. La ruta se valida antes y después de crear el directorio. No se siguen symlinks ni junctions. El directorio recibe una comprobación de escritura mediante un archivo temporal vacío, eliminado al finalizar.
 
-No se admite una cadena `ConnectionStrings:ControlCenter` para elegir la base. La migración se ejecuta como servicio de inicio, una vez finalizada la configuración del host y antes de aceptar solicitudes. La base de Testing no conserva pooling SQLite entre hosts. La factoría de diseño de EF apunta a `:memory:` y no debe utilizarse para aplicar cambios a una base operativa.
+Las pruebas de perfil Personal deben configurar `Database:PersonalPath` a una ruta temporal aislada. Nunca deben dejar que un host de test resuelva el valor Personal predeterminado de LocalAppData.
 
-## Respaldo y restauración
+## Exclusión por base
 
-No uses `Copy-Item` sobre el archivo `.db` de una aplicación activa. SQLite puede mantener transacciones confirmadas en `-wal`, y el archivo `-shm` coordina lectores.
+Antes de abrir SQLite, el servicio de inicio prepara la carpeta y adquiere un `FileStream` exclusivo (`FileShare.None`) asociado a la ruta absoluta canónica. El nombre del archivo lock contiene un SHA-256 de la ruta normalizada y no almacena la ruta. El handle permanece durante toda la vida del host; cierre normal y terminación del proceso liberan el handle del sistema operativo. Los archivos lock vacíos se conservan para evitar carreras de creación/borrado. Una segunda instancia que use la misma ruta falla antes de migrar; rutas distintas tienen locks distintos.
 
-El adaptador `SqliteDatabaseBackup.CreateConsistentBackupAsync(source, destination)` abre origen en solo lectura, crea un destino nuevo de forma exclusiva y ejecuta la API online backup de SQLite. Al terminar consulta `PRAGMA integrity_check` y `PRAGMA foreign_key_check`; si falla, elimina solo el destino que creó. Puede usarse para crear una copia de respaldo y para restaurar hacia otro archivo nuevo (backup como origen y destino nuevo como resultado). Detén la aplicación antes de cambiar la configuración para usar la restauración validada; conserva la base anterior hasta verificar el arranque y la consulta de datos.
+El lock vive en el API, por lo que también protege el arranque directo sin launcher. No hace falta adquirir un segundo lock en un futuro launcher: este deberá iniciar el mismo host/proceso y dejar que el API sea su único propietario.
 
-La certificación no modifica la base personal. Para migración incremental, la prueba crea una base temporal con un esquema anterior, guarda datos, hace backup online hacia otra base temporal, migra solo la copia y valida los datos y la integridad.
+## Inicio y migraciones
+
+1. Validar y crear el directorio, verificar reparse points y escritura.
+2. Adquirir el lock exclusivo antes de abrir o migrar la base.
+3. Para base ausente, migrar un archivo staging nuevo y promoverlo solo tras validar esquema, integridad y claves foráneas.
+4. Para base existente, comprobar `integrity_check`, `foreign_key_check` e historial de migraciones. Rechazar una base corrupta, sin historial reconocible o con migraciones desconocidas/más nuevas.
+5. Si no faltan migraciones, arrancar sin generar respaldo.
+6. Si hay migraciones pendientes, hacer respaldo online exclusivo en el mismo volumen/carpeta, verificarlo y crear otra copia de trabajo mediante online backup.
+7. Migrar la copia de trabajo, comprobar que todas las migraciones conocidas quedaron aplicadas, validar integridad/foreign keys y comprobar que ninguna tabla anterior perdió filas.
+8. Cerrar conexiones y limpiar pools SQLite. Si quedan archivos `-wal` o `-shm`, detener promoción; nunca borrarlos manualmente.
+9. En Windows, reemplazar mediante `File.Replace` en el mismo volumen. Si el método falla, la base activa no se restaura ni se sobrescribe desde código; el arranque se detiene. Fuera de Windows, la promoción de una base existente se rechaza.
+
+Los respaldos exitosos se conservan bajo el directorio de la base con nombre único. Las copias staging fallidas también se retienen para diagnóstico. No se restaura automáticamente ni se eliminan bases/respaldos existentes. Un backup fallido puede limpiar únicamente el archivo destino parcial que esa operación acaba de crear; nunca reemplaza un destino previo.
+
+La validación de conservación compara tablas que existen en el backup con la copia migrada, verifica que permanezcan presentes y que sus conteos no disminuyan. Esto detecta pérdidas de filas, aunque no sustituye una auditoría semántica de cada transformación futura.
+
+## WAL y operación manual
+
+No copiar el archivo `.db` mientras SQLite pueda tener transacciones en WAL. `SqliteDatabaseBackup.CreateConsistentBackupAsync` usa la API online backup y valida el resultado, incluyendo las transacciones confirmadas en WAL. Nunca borrar `-wal`/`-shm` manualmente. Un sidecar que permanezca al momento de promover significa que no se pudo demostrar exclusividad suficiente: cierre aplicaciones SQLite externas y vuelva a iniciar. La base original permanece como estaba; el backup válido permanece disponible.
+
+Para restauración manual, detener el host, crear un destino nuevo mediante backup online desde el archivo elegido, validar integridad y foreign keys, y cambiar la configuración solo después de verificar el destino. Conservar la base anterior. STAB-02A no restaura automáticamente.
+
+## Diagnóstico y secretos
+
+El servicio registra la etapa y el tipo de excepción (`Directory`, `Lock`, `Integrity`, `Schema`, `Backup`, `Migration`, `Promotion`) sin ruta, cadena de conexión, SQL, contenido de datos ni credenciales. El host falla cerrado y propaga un mensaje de etapa redactado, sin la excepción interna sensible. Las claves y tokens siguen fuera de SQLite y logs.
+
+## Comprobaciones
+
+Las pruebas usan directorios GUID temporales y verifican: migración inicial, ruta creada, base actualizada sin backup, migración pendiente con conservación de filas, rechazo de esquema futuro/corrupción sin cambios, lock duplicado/liberado, aislamiento de rutas distintas y backup WAL con transacción confirmada. Ninguna prueba apunta a la base Personal predeterminada o a la base de Development.

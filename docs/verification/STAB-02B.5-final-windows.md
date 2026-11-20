@@ -1,57 +1,62 @@
-# STAB-02B.5 — Cierre operativo y persistencia Windows
+# STAB-02B.5 — Certificación final de cierre y persistencia
 
-**Resultado:** PARCIAL; STAB-02B no se cierra.  
-**Rama:** `feature/STAB-01-windows-startup`.  
-**Commit de entrada:** `a11c8c931d93585014e960fd7ab028385cf058a4`.  
-**main/develop:** sin cambios.  
+**Resultado:** PARCIAL; STAB-02B permanece abierto.
+**Fecha:** 20/11/2026.
+**Rama:** `feature/STAB-01-windows-startup`.
+**Commit de entrada:** `f834e38`.
+**main/develop:** sin cambios.
 **Remotos:** ninguno.
 
-## Fase 1 — Instancia existente
+## Fase 1 — Cierre de la instancia inicial
 
-La consulta de solo lectura ejecutada el 20/11/2026 a las 10:27 (hora local) confirmó:
+El usuario confirmó manualmente que eligió **Salir** en la bandeja, y que el icono desapareció. Esta observación es manual del usuario; no fue certificada mediante Computer Use.
 
-- PID `12296` activo.
-- Nombre: `DeveloperControlCenter.Launcher.exe`.
-- Ruta del ejecutable coincide con la publicación limpia `C:\Users\jdojeda\AppData\Local\Temp\dcc-stab02b4-publish-clean-0fe32169c2d8470fa6e357b2bece2f29\DeveloperControlCenter.Launcher.exe`.
-- Listener `127.0.0.1:5191`, propiedad del PID `12296`.
-- Ruta temporal configurada al iniciar: `C:\Desarrollo\DeveloperControlCenter\.artifacts\stab-02b4-runtime-6046c42e7ad14665b49b6b31099a1cd5\personal.db`.
-- Archivo de coordinación SQLite presente junto a esa base. El evento `ready` del log inicial había registrado `sqliteLockHeld=true`; no se intentó abrir la base ni adquirir un segundo lock.
+Después de esa confirmación, las comprobaciones locales dieron:
 
-La ruta Personal predeterminada no se consultó. El launcher sigue abierto y el directorio temporal se conserva.
+- PID `12296`: ausente.
+- Listener `127.0.0.1:5191`: ausente; `netstat -ano` no mostró entradas para el puerto.
+- El registro `launcher-startup.jsonl` terminó con `shutdown-complete`, `hostStarted=false`, `hostReady=false`, `listenerAddresses=[]` y `sqliteLockHeld=false`.
+- Se adquirió y liberó correctamente el archivo de exclusión correspondiente a la ruta SQLite existente usando `FileShare.None`; no se borró ni recreó el archivo de lock.
 
-## Fase 2 — Bandeja y cierre
+Base temporal conservada y verificada: `.artifacts/stab-02b4-runtime-6046c42e7ad14665b49b6b31099a1cd5/personal.db`. La ruta Personal predeterminada no se consultó.
 
-**NO CERTIFICADO.** La interfaz de Computer Use reanudó correctamente, pero su inventario de ventanas no expone la bandeja ni la ventana Shell/Taskbar como objetivo operable. No se hizo clic en un icono que no pudiera identificarse. Se pidió al usuario seleccionar manualmente **Salir** desde el menú contextual del icono DCC y confirmar el cierre. Hasta recibir esa acción, el proceso y puerto continúan activos.
+## Fase 2 — Validaciones
 
-Por tanto no hay evidencia visual de las opciones Abrir DCC/Salir, del icono desapareciendo, ni de liberación del puerto y lock por el cierre de bandeja. No se usó `Stop-Process`, `taskkill` ni otro cierre forzado.
+| Validación | Resultado |
+|---|---|
+| `dotnet build DeveloperControlCenter.sln -c Release --no-restore` | Aprobado; 0 advertencias, 0 errores. |
+| `dotnet test DeveloperControlCenter.sln -c Release --no-build` | Aprobado; 142/142, 0 fallos, 0 omitidas: 41 unitarias, 98 integración, 3 launcher. |
+| `npm run build` | Aprobado; TypeScript y Vite compilaron. |
+| `npm run lint` | Aprobado. |
+| `dotnet ef migrations has-pending-model-changes ... --no-build` | Aprobado; no hay cambios de modelo pendientes. EF Tools 10.0.9 advierte que el runtime es 10.0.13. |
+| `git diff --check` | Aprobado. |
+| React Doctor / conectividad | Pendiente: `npm ping --fetch-retries=0 --fetch-timeout=5000` falló con `ENOTFOUND registry.npmjs.org`. No se alteraron dependencias. |
 
-## Fase 3 — Reapertura y persistencia
+Nota: inicialmente se invocó el comando EF desde `src/frontend`, donde no pudo leer metadatos del proyecto. Se repitió desde la raíz con rutas explícitas y `--no-build`; esa ejecución final sí terminó correctamente.
 
-**PENDIENTE.** No se cerró el launcher; no se intentó reabrirlo. En STAB-02B.4 se creó mediante la UI el proyecto sintético `STAB-02B.4 Certification`, el API lo devolvió una vez, y una lectura SQLite de solo lectura mostró `integrity_check=ok`, cero errores FK y 14 migraciones antes/después de ejecutar la segunda instancia. Esa comparación no sustituye la reapertura requerida en esta fase.
+## Estado de SQLite antes de la reapertura
 
-La segunda instancia previa (PID `33008`) terminó con código 0; el host primario conservó PID `12296` y puerto, y el conteo de migraciones/proyecto permaneció igual. No se repitió para evitar actividad innecesaria.
+Lectura SQLite de solo lectura sobre la base temporal, después de las pruebas:
 
-## Fase 4 — Validaciones
+- `integrity_check`: `ok`.
+- `foreign_key_check`: 0 errores.
+- Historial EF: 14 migraciones, incluyendo `20261120120000_AlertHistoryAppendOnly`.
+- Proyecto sintético `STAB-02B.4 Certification`: una fila, ID `2A169DD6-5AA1-497B-AF52-C98348DE0DAA`.
+- La consulta usó modo SQLite `read-only` y `query_only=ON`.
 
-Se ejecutaron las validaciones que no compiten por el listener:
+## Fases 3 y 4 — Reapertura y cierre final
 
-- `dotnet build DeveloperControlCenter.sln -c Release --no-restore`: aprobado, cero advertencias y errores.
-- `npm run build`: aprobado.
-- `npm run lint`: aprobado.
-- EF Core `has-pending-model-changes`: sin cambios pendientes; EF tools 10.0.9 frente a runtime 10.0.13.
-- `git diff --check`: aprobado.
+**No certificadas.** Se creó un directorio de publicación nuevo bajo `.artifacts`, sin reutilizar una publicación anterior. La publicación autocontenida `win-x64` no pudo completarse: la restauración específica para `win-x64` terminó con código 1 después de “Determinando los proyectos que se van a restaurar”, sin producir un diagnóstico accionable. Los intentos de `publish --no-restore` tampoco completaron; MSBuild terminó con “ERROR al compilar” y cero advertencias/errores. El registro de diagnóstico está en `.artifacts/stab02b5-publish-diagnostic.txt`.
 
-`dotnet test` **no se ejecutó en STAB-02B.5** porque una prueba de integración enlaza el mismo `127.0.0.1:5191` y el DCC real continúa activo. En STAB-02B.4 la ejecución completa tuvo esa colisión; las 141 pruebas restantes pasaron filtrando únicamente `ProductionLauncherHostTests`. Esta fase exige correr la suite completa con DCC cerrado, así que la validación total queda pendiente.
+No se inició un EXE viejo como sustituto de la publicación limpia. En consecuencia, no se verificaron con la misma base el host reabierto, `/health`, React, el ID del proyecto después del reinicio ni un cierre final desde la bandeja. El directorio temporal y la base previa se conservaron. La integridad indicada arriba acredita el estado posterior a las validaciones, no una persistencia tras reiniciar el launcher.
 
-React Doctor no se ejecutó. El chequeo `npm ping --fetch-retries=0 --fetch-timeout=5000` volvió a fallar con `ENOTFOUND registry.npmjs.org`; no se tocaron dependencias.
+## Evidencias
 
-## Evidencia local
+- `.artifacts/stab-02b4-runtime-6046c42e7ad14665b49b6b31099a1cd5/launcher-startup.jsonl`: evento final `shutdown-complete`.
+- `.artifacts/stab-02b4-runtime-6046c42e7ad14665b49b6b31099a1cd5/interactive-run.txt`: ruta explícita de la base configurada al iniciar la instancia original.
+- `.artifacts/stab-02b5-publish-diagnostic.txt`: diagnóstico del intento de publicación limpia.
+- `.artifacts/stab-02b4-db-snapshot.py`: consulta SQLite de integridad, migraciones y proyectos en modo solo lectura.
 
-- `.artifacts/stab-02b4-runtime-6046c42e7ad14665b49b6b31099a1cd5/interactive-run.txt`: ruta y PID al inicio.
-- `.artifacts/stab-02b4-runtime-6046c42e7ad14665b49b6b31099a1cd5/launcher-startup.jsonl`: evento `ready` sin evento de cierre registrado.
-- `.artifacts/stab-02b4-runtime-6046c42e7ad14665b49b6b31099a1cd5/second-instance.txt`: segunda instancia e integridad/migraciones anteriores.
-- `.artifacts/stab-02b5-preflight.ps1`: consulta reproducible de PID/ruta/listener (solo lectura).
+## Clasificación
 
-## Resultado
-
-**STAB-02B: PARCIAL.** Bloqueos exactos: se requiere que el usuario elija **Salir** visualmente desde la bandeja porque esta no es un objetivo operable en la sesión CUA; después se debe confirmar liberación del puerto/lock, reabrir con la misma SQLite y comprobar el proyecto, y finalmente ejecutar la suite completa con 5191 libre. No avanzar a STAB-02C.
+**STAB-02B.5: PARCIAL.** El cierre inicial confirmado por el usuario liberó proceso, puerto y lock; toda la suite solicitada pasó y los datos existentes permanecen íntegros. Falta la reapertura con publicación limpia y el cierre final posterior. React Doctor también queda pendiente por DNS. No avanzar a STAB-02C.

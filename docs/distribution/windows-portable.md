@@ -1,0 +1,75 @@
+# Distribución portable de Windows
+
+Developer Control Center se distribuye como un ZIP para Windows x64. El paquete incluye una aplicación .NET autocontenida, React compilado y el runtime de .NET necesario. No instala servicios ni requiere Visual Studio, .NET SDK, Node.js, npm o Vite en el equipo de ejecución.
+
+## Requisitos
+
+- Windows 10/11 x64.
+- Una cuenta de usuario de Windows con permiso de escritura en `%LOCALAPPDATA%`.
+- Un navegador predeterminado.
+- Puerto local `127.0.0.1:5191` disponible.
+
+El equipo de compilación sí requiere .NET SDK 10, Node.js/npm y dependencias de frontend restauradas según `package-lock.json`.
+
+## Crear una distribución
+
+Desde la raíz del repositorio:
+
+```powershell
+.\scripts\Publish-PortableWindows.ps1 -Version 0.1.0
+```
+
+El script compila React en Production, restaura los paquetes del launcher para `win-x64`, publica Release autocontenido, genera el README y manifiesto del paquete, comprueba los archivos/activos y crea:
+
+```text
+.artifacts/distribution/DeveloperControlCenter-win-x64-0.1.0.zip
+```
+
+Al final imprime el SHA-256 del ZIP. Si ya existe un ZIP con esa versión, el script falla para evitar sobrescribirlo. Para compilar sin restaurar de nuevo npm en una máquina sin conectividad, usa `-SkipNpmCi`; ese modo requiere que `src/frontend/node_modules` ya contenga las dependencias compatibles con el lockfile.
+
+El paquete contiene una carpeta raíz `DeveloperControlCenter/`, el launcher, las dependencias runtime de Windows, configuración genérica, `wwwroot/`, `README.md` y `build-info.json`. El empaquetador elimina PDB y rechaza bases SQLite, sidecars, logs, archivos de entorno y archivos comunes de claves/secretos.
+
+## Primera ejecución
+
+1. Calcula o consulta el SHA-256 antes de distribuir el ZIP.
+2. Extrae el archivo completo a una carpeta de usuario, por ejemplo `C:\Tools\DeveloperControlCenter\0.1.0`. No ejecutes el launcher desde dentro del ZIP.
+3. Inicia `DeveloperControlCenter.Launcher.exe`.
+4. Confirma que el navegador abre `http://127.0.0.1:5191/` y que la interfaz carga.
+5. Usa el icono de bandeja para volver a abrir DCC o elegir **Salir**.
+
+El runtime crea la base Personal en:
+
+```text
+%LOCALAPPDATA%\DeveloperControlCenter\personal.db
+```
+
+La base nunca se almacena dentro del ZIP ni junto al ejecutable. Los logs locales del launcher están en `%LOCALAPPDATA%\DeveloperControlCenter\logs`. No distribuyas esos logs como parte del paquete.
+
+La primera ejecución puede crear la base y aplicar migraciones con el mecanismo de respaldo/staging de la aplicación. Si una migración de una base existente no puede protegerse, DCC detiene el arranque y conserva los datos y respaldos para revisión manual.
+
+## Actualización manual
+
+1. Elige **Salir** en la bandeja de DCC.
+2. Confirma que `DeveloperControlCenter.Launcher.exe` ya no esté activo y que `127.0.0.1:5191` esté libre.
+3. Conserva `%LOCALAPPDATA%\DeveloperControlCenter` intacto. Haz y valida un respaldo consistente de SQLite antes de una actualización importante.
+4. Extrae el nuevo ZIP en una carpeta distinta; no extraigas encima de la versión anterior.
+5. Inicia la nueva versión y valida `/health`, la interfaz y los datos esperados.
+6. Conserva la carpeta anterior como alternativa de recuperación hasta verificar el funcionamiento.
+
+No borres, copies sobre la base activa ni restaures una base automáticamente. Si debes restaurar, detén completamente DCC, valida el backup y restaura a un archivo nuevo antes de cambiar deliberadamente la configuración local.
+
+## Diagnóstico de fallos
+
+- **No abre:** consulta el mensaje mostrado y el log local del launcher. Los mensajes omiten secretos y cadenas de conexión.
+- **Puerto ocupado:** cierra la instancia DCC legítima o identifica el proceso dueño. No finalices procesos desconocidos.
+- **Base bloqueada:** comprueba que no haya otra instancia usando la misma base. No elimines el archivo `.dcc-*.lock`; el lock activo es un handle exclusivo.
+- **Falla una migración:** conserva el backup y los archivos de SQLite. No borres `-wal` ni `-shm`, no copies solo el `.db` mientras esté abierto y no restaures encima automáticamente.
+- **La página no carga:** verifica que `wwwroot/index.html` y `wwwroot/assets` estén junto al ejecutable dentro de la extracción completa. No hace falta ejecutar Vite.
+- **El launcher no inicia tras extraer:** extrae otra vez el ZIP completo a una carpeta normal local; no ejecutes archivos desde el visor de ZIP ni desde una unidad temporal de red.
+
+## Límites
+
+- No contiene MSI/MSIX ni integra el producto con Windows Installer.
+- No actualiza automáticamente desde Internet.
+- La versión portable opera localmente y escucha solo en loopback.
+- El ZIP no incluye datos, secretos, tokens, claves privadas, perfiles de conexión ni credenciales.

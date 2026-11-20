@@ -66,14 +66,12 @@ La migración inicial y posteriores se aplican con la protección de backup/stag
 El launcher de bandeja está en `src/DeveloperControlCenter.Launcher`. Compila el frontend y publica el launcher para Windows x64:
 
 ```powershell
-cd src/frontend
-npm ci
-npm run build
-cd ../..
-dotnet publish src/DeveloperControlCenter.Launcher -c Release -r win-x64 --self-contained true -o .artifacts/windows-x64
+.\scripts\Publish-PortableWindows.ps1 -Version 0.1.0
 ```
 
-Ejecuta `DeveloperControlCenter.Launcher.exe`. La app inicia la API en `http://127.0.0.1:5191`, espera a que las migraciones seguras terminen y abre esa URL fija en el navegador predeterminado. React se sirve desde `wwwroot`; en ejecución no requiere Vite, Node, IIS, Docker ni un servicio de Windows. El menú de bandeja permite volver a abrir DCC o salir. **Exit** detiene coordinadamente el host y libera el lock de la base.
+El ZIP versionado se genera en `.artifacts/distribution`. Extrae `DeveloperControlCenter/DeveloperControlCenter.Launcher.exe`. La aplicación inicia la API en `http://127.0.0.1:5191`, espera a que las migraciones seguras terminen y abre esa URL fija en el navegador predeterminado. React se sirve desde `wwwroot`; en ejecución no requiere Visual Studio, .NET SDK, Vite, Node, IIS, Docker ni un servicio de Windows. El menú de bandeja permite volver a abrir DCC o salir. **Exit** detiene coordinadamente el host y libera el lock de la base.
+
+El script usa `npm ci` para restaurar dependencias fijadas por `package-lock.json`. Si ya están instaladas y no hay conectividad, puedes omitir ese paso con `-SkipNpmCi`. La guía de compilación, primer uso y actualización manual está en [Windows portable](docs/distribution/windows-portable.md).
 
 Solo se acepta una instancia local. Un segundo launcher abre la instancia existente únicamente después de verificar su ejecutable mediante una tubería local de usuario y un desafío; si el puerto está ocupado o la instancia no se puede comprobar, muestra conflicto y no inicia/migra otra base. El puerto queda enlazado exclusivamente a loopback. `/health` no sirve por sí solo para identificar la instancia. OpenAPI está disponible en Development/Testing, no en Production.
 

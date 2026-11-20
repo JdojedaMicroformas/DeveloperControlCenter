@@ -5,7 +5,10 @@ param(
 
     [string]$OutputDirectory,
 
-    [switch]$SkipNpmCi
+    [switch]$SkipNpmCi,
+
+    [ValidatePattern('^[0-9a-fA-F]{7,40}$')]
+    [string]$SourceCommit
 )
 
 $ErrorActionPreference = 'Stop'
@@ -138,9 +141,14 @@ Si DCC no inicia, conserva el mensaje de error y consulta el log local. No borre
 "@
     Set-Content -LiteralPath (Join-Path $packageRoot 'README.md') -Value $readme -Encoding UTF8
 
-    $commit = (& git -C $repositoryRoot rev-parse --short HEAD).Trim()
-    if ($LASTEXITCODE -ne 0) {
-        throw 'Unable to record the source commit in the package manifest.'
+    if ([string]::IsNullOrWhiteSpace($SourceCommit)) {
+        $gitCommitOutput = & git -C $repositoryRoot rev-parse --short HEAD 2>$null
+        if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace(($gitCommitOutput -join '').Trim())) {
+            throw 'SourceCommit is required when packaging a source snapshot without Git metadata.'
+        }
+        $commit = ($gitCommitOutput -join '').Trim()
+    } else {
+        $commit = $SourceCommit.ToLowerInvariant()
     }
     $manifest = [ordered]@{
         product = 'Developer Control Center'

@@ -1,6 +1,6 @@
 # STAB-02C — Certificación portable Windows x64
 
-**Estado:** PARCIAL. La ejecución portable y el cierre se comprobaron; `npm ci` con el registry quedó pendiente.  
+**Estado:** PARCIAL. Build limpio y ZIP certificados; la prueba HTTP del ZIP 0.1.1 está bloqueada por conectividad local entre procesos en el entorno y el cierre manual quedó pendiente.
 **Fecha:** 20/11/2026.  
 **Rama:** `feature/STAB-01-windows-startup`.  
 **Commit base de empaquetado:** `f5aa77e`.  
@@ -54,7 +54,43 @@ La acción de salida en bandeja fue confirmada manualmente por el usuario; la au
 
 ## Riesgos y límites
 
-- `npm ci` no se ejecutó por la limitación de DNS; el ZIP se generó con `-SkipNpmCi` usando node_modules preexistente.
-- La ruta de publicación desde dependencias restauradas de cero está implementada, pero no se certificó sin acceso al registry npm. Por ello el resultado global permanece **PARCIAL** pese a que el paquete generado funcionó y cerró correctamente.
 - No se probó en una segunda VM Windows limpia; self-contained y `PATH` restringido verifican la ausencia de dependencia observable de SDK/Node en el proceso, no sustituyen una matriz de equipos.
 - No se modificaron datos personales, `main`, `develop` ni remotos. No se añadió MSI/MSIX ni actualización automática.
+
+## STAB-02C.1 — Build limpio y reproducibilidad
+
+### npm y restauración limpia
+
+- Node.js `v24.22.1`; npm `11.7.0`.
+- Registry efectivo: `https://registry.npmjs.org/`; proxy y HTTPS proxy: `null`. No se modificó configuración global ni se desactivaron verificaciones TLS.
+- `npm cache verify` reportó cero entradas antes de restaurar. `Resolve-DnsName registry.npmjs.org` devolvió **Acceso denegado** en el proceso aislado y `curl --noproxy "*" -I https://registry.npmjs.org/` falló con código 6 (`Could not resolve host`).
+- Se creó una copia desde `git archive HEAD` en `C:\Users\jdojeda\AppData\Local\Temp\DCC-STAB02C1-clean-e5ad31e`; antes de restaurar no tenía `node_modules`, `.artifacts` ni artefactos de build.
+- Con acceso de red autorizado, `npm ci --no-audit --fund=false` terminó con código 0 y agregó 28 paquetes. `npm run build` y `npm run lint` terminaron con código 0 desde esa copia.
+- SHA-256 de `package-lock.json` antes y después: `6A75B656B0E5AD609E5B1919EC5B7315B130386F07F08E762A4358A7DAD840BB`; no cambió.
+- El script inicialmente falló en una copia sin `.git`, porque asumía que siempre podía resolver `git rev-parse`. Se corrigió para aceptar `-SourceCommit` validado en snapshots limpios y dar un error explícito si falta metadata de Git y no se entrega revisión.
+- La repetición de `npm ci` embebida en el script falló una vez en el contexto de red aislado con `npm error Exit handler never called!`. Después de restaurar exitosamente y compilar la copia limpia, el empaquetador se ejecutó con `-SkipNpmCi -SourceCommit e5ad31e`. La restauración limpia quedó comprobada de forma independiente; el empaquetador no duplicó la descarga.
+
+### Nuevo ZIP
+
+- Ruta: `.artifacts/distribution/DeveloperControlCenter-win-x64-0.1.1.zip`.
+- Tamaño: 65,940,138 bytes; SHA-256: `A04D0059AEE857F0917F67142DBFC02D80BDCE1CF5D9732C1D5C90BF5C3DEDAC`.
+- Restore y publish Release `win-x64`, self-contained, completaron desde la copia limpia; el manifiesto registra `sourceCommit=e5ad31e`.
+- El ZIP pasa `ZipFile.Test` (`testzip=None`), contiene 435 entradas, launcher y `wwwroot/index.html`; la inspección encontró cero archivos prohibidos.
+- El ZIP 0.1.0 certificado se conservó sin cambios; su SHA-256 sigue siendo `AB30FD7270CE5614375AC9768F877C733FE83B3FAF6C4AD43F2ADF8A14A0A431`.
+
+### Ejecución del ZIP 0.1.1
+
+- Se extrajo a `C:\Users\jdojeda\AppData\Local\Temp\DCC-STAB02C1-smoke-e5ad31e`, con `Database:Profile=Personal` y `Database:PersonalPath=C:\Users\jdojeda\AppData\Local\Temp\DCC-STAB02C1-smoke-e5ad31e\data\personal.db`; no se usó la base Personal real.
+- El log de diagnóstico registra `ready`, `hostStarted=true`, `hostReady=true`, listener `http://127.0.0.1:5191` y lock SQLite activo. `netstat` observó `127.0.0.1:5191` en estado LISTENING.
+- El launcher mostró “Developer Control Center is running locally, but Windows could not open the browser.” Una solicitud HTTP de `curl` y otra desde el navegador de prueba a `/health` expiraron; por tanto `/health`, `/`, JS y cierre no están certificados para el ZIP 0.1.1.
+- Prueba comparativa: se inició un servidor HTTP mínimo en `127.0.0.1:5192`; `netstat` también lo mostró LISTENING, pero `curl` desde el proceso de prueba igualmente expiró. Esto demuestra una restricción de comunicación loopback entre procesos en este entorno de certificación, aunque no determina por sí solo si es la única causa del fallo de apertura del navegador.
+- La instancia terminó al concluir la sesión que la mantenía abierta. Después, `netstat` no mostró listener 5191, el lock pudo adquirirse y liberarse, y SQLite mantuvo integridad. El log no contiene `shutdown-complete` y no hubo confirmación del usuario de elegir **Salir** para 0.1.1; por tanto, la liberación fue comprobada, pero el cierre coordinado no está certificado.
+
+### Regresión en el checkout
+
+- `dotnet build DeveloperControlCenter.sln -c Release`: pasó, 0 advertencias y 0 errores.
+- `npm run build`: pasó; `npm run lint`: pasó.
+- EF Core `has-pending-model-changes --no-build`: sin cambios de modelo pendientes; persiste el aviso conocido de EF Tools 10.0.9 frente al runtime 10.0.13.
+- `dotnet test DeveloperControlCenter.sln -c Release --no-build`: 142 aprobadas (41 unitarias, 98 integración, 3 launcher), cero fallos y cero omitidas; ejecutado con 5191 libre.
+- Tras terminar el proceso 0.1.1, la base temporal devolvió `integrity_check=ok`, cero errores FK, 14 migraciones y cero proyectos. El lock correspondiente pudo adquirirse y liberarse. No se borró la base temporal.
+- `git diff --check`: se ejecutó tras actualizar este informe; pasó.

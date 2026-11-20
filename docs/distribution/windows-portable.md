@@ -27,6 +27,8 @@ El script compila React en Production, restaura los paquetes del launcher para `
 
 Al final imprime el SHA-256 del ZIP. Si ya existe un ZIP con esa versión, el script falla para evitar sobrescribirlo. Para compilar sin restaurar de nuevo npm en una máquina sin conectividad, usa `-SkipNpmCi`; ese modo requiere que `src/frontend/node_modules` ya contenga las dependencias compatibles con el lockfile.
 
+Para un snapshot de código que no tenga `.git` (por ejemplo, uno creado con `git archive`), proporciona la revisión fuente explícitamente: `-SourceCommit e5ad31e`. El script valida que sea un identificador hexadecimal de commit. En un checkout normal omite esa opción y el manifiesto registra el `HEAD` actual.
+
 El paquete contiene una carpeta raíz `DeveloperControlCenter/`, el launcher, las dependencias runtime de Windows, configuración genérica, `wwwroot/`, `README.md` y `build-info.json`. El empaquetador elimina PDB y rechaza bases SQLite, sidecars, logs, archivos de entorno y archivos comunes de claves/secretos.
 
 ## Primera ejecución

@@ -5,11 +5,13 @@
 *.user
 *.suo
 TestResults/
+.artifacts/
 
 # Frontend
 node_modules/
 dist/
 .vite/
+src/DeveloperControlCenter.Api/wwwroot/
 
 # Local databases and logs
 *.db

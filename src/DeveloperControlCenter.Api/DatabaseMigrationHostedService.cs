@@ -8,11 +8,12 @@ namespace DeveloperControlCenter.Api;
 public sealed class DatabaseMigrationHostedService(
     SqliteDatabaseLocation location,
     ILogger<DatabaseMigrationHostedService> logger,
-    ISqliteStartupFaultInjector faultInjector) : IHostedService
+    ISqliteStartupFaultInjector faultInjector,
+    HostReadiness readiness) : IHostedLifecycleService, IDisposable
 {
     private SqliteDatabaseLock? _databaseLock;
 
-    public async Task StartAsync(CancellationToken cancellationToken)
+    public Task StartingAsync(CancellationToken cancellationToken)
     {
         var stage = "Directory";
         try
@@ -20,22 +21,55 @@ public sealed class DatabaseMigrationHostedService(
             SqliteDatabasePathResolver.PrepareDatabaseDirectory(location);
             stage = "Lock";
             _databaseLock = SqliteDatabaseLock.Acquire(location);
-            await InitializeSafelyAsync(cancellationToken, value => stage = value);
+            return Task.CompletedTask;
         }
         catch (Exception exception)
         {
             _databaseLock?.Dispose();
             _databaseLock = null;
+            readiness.MarkFailed();
             logger.LogError("SQLite startup stopped at stage {Stage}; failure type {FailureType}. Sensitive details were omitted.", stage, exception.GetType().Name);
             throw new InvalidOperationException($"SQLite startup stopped safely at stage {stage}. The active database was not automatically restored.");
         }
     }
 
+    public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    public async Task StartedAsync(CancellationToken cancellationToken)
+    {
+        var stage = "DatabaseInitialization";
+        try
+        {
+            await InitializeSafelyAsync(cancellationToken, value => stage = value);
+            readiness.MarkReady();
+        }
+        catch (Exception exception)
+        {
+            _databaseLock?.Dispose();
+            _databaseLock = null;
+            readiness.MarkFailed();
+            logger.LogError("SQLite startup stopped at stage {Stage}; failure type {FailureType}. Sensitive details were omitted.", stage, exception.GetType().Name);
+            throw new InvalidOperationException($"SQLite startup stopped safely at stage {stage}. The active database was not automatically restored.");
+        }
+    }
+
+    public Task StoppingAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
     public Task StopAsync(CancellationToken cancellationToken)
     {
         _databaseLock?.Dispose();
         _databaseLock = null;
+        readiness.MarkFailed();
         return Task.CompletedTask;
+    }
+
+    public Task StoppedAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    public void Dispose()
+    {
+        _databaseLock?.Dispose();
+        _databaseLock = null;
+        readiness.MarkFailed();
     }
 
     private async Task InitializeSafelyAsync(CancellationToken cancellationToken, Action<string> setStage)

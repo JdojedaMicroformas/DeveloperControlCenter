@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="DeveloperControlCenter.Launcher.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="..\DeveloperControlCenter.Api\DeveloperControlCenter.Api.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="..\DeveloperControlCenter.Api\appsettings.json" Link="appsettings.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="..\DeveloperControlCenter.Api\appsettings.Production.json" Link="appsettings.Production.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="..\DeveloperControlCenter.Api\wwwroot\**\*" Link="wwwroot\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="Exists('..\DeveloperControlCenter.Api\wwwroot\index.html')" />
+  </ItemGroup>
+
+  <Target Name="RequireBuiltFrontendForPublish" BeforeTargets="Publish">
+    <Error Condition="!Exists('..\DeveloperControlCenter.Api\wwwroot\index.html')" Text="Frontend assets are missing. Run npm run build in src/frontend before publishing the Windows launcher." />
+  </Target>
+
+</Project>

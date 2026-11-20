@@ -5,10 +5,11 @@ using Microsoft.EntityFrameworkCore;
 
 namespace DeveloperControlCenter.Api;
 
-public sealed class JiraSyncScheduler(IServiceScopeFactory scopes, IDbContextFactory<ControlCenterDbContext> databases, TimeProvider clock, ILogger<JiraSyncScheduler> logger) : BackgroundService
+public sealed class JiraSyncScheduler(IServiceScopeFactory scopes, IDbContextFactory<ControlCenterDbContext> databases, TimeProvider clock, ILogger<JiraSyncScheduler> logger, HostReadiness readiness) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        if (!await readiness.WaitUntilReadyAsync(stoppingToken)) return;
         using var timer = new PeriodicTimer(TimeSpan.FromMinutes(1), clock);
         while (await timer.WaitForNextTickAsync(stoppingToken))
         {

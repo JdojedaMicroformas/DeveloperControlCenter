@@ -2,13 +2,14 @@ using DeveloperControlCenter.Application.Alerts;
 
 namespace DeveloperControlCenter.Api;
 
-public sealed class AlertEvaluationScheduler(IServiceScopeFactory scopeFactory, TimeProvider timeProvider, ILogger<AlertEvaluationScheduler> logger) : BackgroundService
+public sealed class AlertEvaluationScheduler(IServiceScopeFactory scopeFactory, TimeProvider timeProvider, ILogger<AlertEvaluationScheduler> logger, HostReadiness readiness) : BackgroundService
 {
     private static readonly TimeSpan Interval = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan FullReconciliationInterval = TimeSpan.FromHours(24);
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        if (!await readiness.WaitUntilReadyAsync(stoppingToken)) return;
         var lastFullReconciliation = timeProvider.GetUtcNow();
         await RunAsync(false, stoppingToken);
         using var timer = new PeriodicTimer(Interval, timeProvider);

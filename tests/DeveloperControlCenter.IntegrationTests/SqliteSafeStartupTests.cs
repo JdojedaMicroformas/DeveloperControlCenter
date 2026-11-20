@@ -23,7 +23,7 @@ public sealed class SqliteSafeStartupTests
         var location = CreateLocation(temp.DatabasePath);
         var service = CreateService(location);
 
-        await service.StartAsync(CancellationToken.None);
+        await StartServiceAsync(service);
         Assert.True(File.Exists(location.AbsolutePath));
         Assert.Throws<SqliteDatabaseLockException>(() => SqliteDatabaseLock.Acquire(location));
         await service.StopAsync(CancellationToken.None);
@@ -39,11 +39,11 @@ public sealed class SqliteSafeStartupTests
         using var temp = new TemporaryDirectory();
         var location = CreateLocation(Path.Combine(temp.Path, "PersonalData", "personal.db"));
         var firstStart = CreateService(location);
-        await firstStart.StartAsync(CancellationToken.None);
+        await StartServiceAsync(firstStart);
         await firstStart.StopAsync(CancellationToken.None);
 
         var secondStart = CreateService(location);
-        await secondStart.StartAsync(CancellationToken.None);
+        await StartServiceAsync(secondStart);
         await secondStart.StopAsync(CancellationToken.None);
 
         Assert.True(Directory.Exists(Path.GetDirectoryName(location.AbsolutePath)!));
@@ -83,9 +83,9 @@ public sealed class SqliteSafeStartupTests
         using var temp = new TemporaryDirectory();
         var location = CreateLocation(temp.DatabasePath);
         var first = CreateService(location);
-        await first.StartAsync(CancellationToken.None);
+        await StartServiceAsync(first);
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => CreateService(location).StartAsync(CancellationToken.None));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => StartServiceAsync(CreateService(location)));
 
         await first.StopAsync(CancellationToken.None);
     }
@@ -127,7 +127,7 @@ public sealed class SqliteSafeStartupTests
         var originalHash = SHA256.HashData(await File.ReadAllBytesAsync(location.AbsolutePath));
 
         var service = CreateService(location);
-        await service.StartAsync(CancellationToken.None);
+        await StartServiceAsync(service);
         var backups = Directory.GetFiles(temp.Path, "*.backup-*.db");
         Assert.Single(backups);
         Assert.NotEqual(originalHash, SHA256.HashData(await File.ReadAllBytesAsync(location.AbsolutePath)));
@@ -143,7 +143,7 @@ public sealed class SqliteSafeStartupTests
         using var temp = new TemporaryDirectory();
         var location = CreateLocation(temp.DatabasePath);
         var service = CreateService(location);
-        await service.StartAsync(CancellationToken.None);
+        await StartServiceAsync(service);
         await service.StopAsync(CancellationToken.None);
         await using (var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = location.AbsolutePath, Pooling = false }.ToString()))
         {
@@ -154,7 +154,7 @@ public sealed class SqliteSafeStartupTests
         }
         var before = SHA256.HashData(await File.ReadAllBytesAsync(location.AbsolutePath));
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => CreateService(location).StartAsync(CancellationToken.None));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => StartServiceAsync(CreateService(location)));
 
         Assert.Equal(before, SHA256.HashData(await File.ReadAllBytesAsync(location.AbsolutePath)));
     }
@@ -172,7 +172,7 @@ public sealed class SqliteSafeStartupTests
         }
         var before = SHA256.HashData(await File.ReadAllBytesAsync(location.AbsolutePath));
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => CreateService(location).StartAsync(CancellationToken.None));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => StartServiceAsync(CreateService(location)));
 
         Assert.Equal(before, SHA256.HashData(await File.ReadAllBytesAsync(location.AbsolutePath)));
         Assert.Single(Directory.GetFiles(temp.Path, "*.backup-*.db"));
@@ -193,7 +193,7 @@ public sealed class SqliteSafeStartupTests
         await CreateLegacyDatabaseAsync(location.AbsolutePath);
         var originalHash = SHA256.HashData(await File.ReadAllBytesAsync(location.AbsolutePath));
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => CreateService(location, new ThrowAtFault(point)).StartAsync(CancellationToken.None));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => StartServiceAsync(CreateService(location, new ThrowAtFault(point))));
 
         var wasPromoted = point == SqliteStartupFaultPoint.AfterFileReplace;
         Assert.Equal(wasPromoted ? 14 : 2, await ValidateAndReadMigrationCountAsync(location.AbsolutePath, expectedProject: "fixture-project"));
@@ -275,7 +275,7 @@ public sealed class SqliteSafeStartupTests
         }
 
         var recovery = CreateService(location);
-        await recovery.StartAsync(CancellationToken.None);
+        await StartServiceAsync(recovery);
         await recovery.StopAsync(CancellationToken.None);
         Assert.Equal(14, await ValidateAndReadMigrationCountAsync(location.AbsolutePath, expectedProject: "fixture-project"));
     }
@@ -288,7 +288,7 @@ public sealed class SqliteSafeStartupTests
         var contents = RandomNumberGenerator.GetBytes(256);
         await File.WriteAllBytesAsync(location.AbsolutePath, contents);
 
-        await Assert.ThrowsAnyAsync<Exception>(() => CreateService(location).StartAsync(CancellationToken.None));
+        await Assert.ThrowsAnyAsync<Exception>(() => StartServiceAsync(CreateService(location)));
 
         Assert.Equal(contents, await File.ReadAllBytesAsync(location.AbsolutePath));
         Assert.Empty(Directory.GetFiles(temp.Path, "*.backup-*.db"));
@@ -372,7 +372,7 @@ public sealed class SqliteSafeStartupTests
         }
         Assert.True(File.Exists(location.AbsolutePath + "-wal"));
         Assert.True(File.Exists(location.AbsolutePath + "-shm"));
-        await Assert.ThrowsAsync<InvalidOperationException>(() => CreateService(location).StartAsync(CancellationToken.None));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => StartServiceAsync(CreateService(location)));
 
         Assert.Single(Directory.GetFiles(temp.Path, "*.backup-*.db"));
         var independentStaging = Assert.Single(Directory.GetFiles(temp.Path, "*.staging-*.db"));
@@ -388,7 +388,7 @@ public sealed class SqliteSafeStartupTests
         }
         await external.DisposeAsync();
         var retry = CreateService(location);
-        await Assert.ThrowsAsync<InvalidOperationException>(() => retry.StartAsync(CancellationToken.None));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => StartServiceAsync(retry));
         Assert.Equal(2, await ValidateAndReadMigrationCountAsync(location.AbsolutePath, expectedProject: "wal-preserved", expectedCount: 2));
     }
 
@@ -443,7 +443,14 @@ public sealed class SqliteSafeStartupTests
     }
 
     private static DatabaseMigrationHostedService CreateService(SqliteDatabaseLocation location, ISqliteStartupFaultInjector? injector = null) =>
-        new(location, NullLogger<DatabaseMigrationHostedService>.Instance, injector ?? new NoopSqliteStartupFaultInjector());
+        new(location, NullLogger<DatabaseMigrationHostedService>.Instance, injector ?? new NoopSqliteStartupFaultInjector(), new HostReadiness());
+
+    private static async Task StartServiceAsync(DatabaseMigrationHostedService service)
+    {
+        await service.StartingAsync(CancellationToken.None);
+        await service.StartAsync(CancellationToken.None);
+        await service.StartedAsync(CancellationToken.None);
+    }
 
     private const string FixtureProjectDescription = "Synthetic STAB-02A.1 payload for content hash verification.";
 

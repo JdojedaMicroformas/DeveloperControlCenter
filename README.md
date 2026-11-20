@@ -49,7 +49,7 @@ La API selecciona la base con un perfil explícito (`Database:Profile`); ya no u
 
 La suite crea una carpeta temporal nueva por host y desactiva el pooling de conexiones. El proceso de pruebas no recibe una cadena de conexión genérica. La factoría de diseño de EF usa SQLite en memoria, por lo que los comandos de diseño no seleccionan una base persistente por accidente. Nunca configures `Testing` para apuntar a una base personal o de desarrollo.
 
-El host migra al iniciar únicamente la base seleccionada por el perfil validado. No ejecutes certificaciones contra una base existente: para probar migraciones incrementales, crea una copia aislada mediante el backup de SQLite y aplica las migraciones a esa copia. `SqliteDatabaseBackup.CreateConsistentBackupAsync(origen, destinoNuevo)` usa la API online backup de SQLite, incluye transacciones confirmadas que estén en WAL y valida `integrity_check` y `foreign_key_check`. El destino debe ser nuevo. Para restaurar, genera primero otro archivo nuevo desde el backup, valida integridad y referencias, detén la aplicación y cambia la configuración local de ruta de forma deliberada; no sobrescribas en caliente el archivo activo ni copies solo `.db` mientras haya WAL activo.
+El host toma un lock exclusivo de la ruta durante toda su vida. Al detectar migraciones pendientes en una base existente, crea y valida un backup online, migra una copia de trabajo y promueve el resultado únicamente cuando se puede garantizar la operación; una base nueva se crea directamente. Las migraciones no se aplican a una base persistente antes de que Kestrel haya tomado el puerto. No ejecutes certificaciones contra una base existente: para probar migraciones incrementales, crea una copia aislada mediante el backup de SQLite y aplica las migraciones a esa copia. `SqliteDatabaseBackup.CreateConsistentBackupAsync(origen, destinoNuevo)` incluye transacciones confirmadas que estén en WAL y valida `integrity_check` y `foreign_key_check`. El destino debe ser nuevo. Para restaurar, genera primero otro archivo nuevo desde el backup, valida integridad y referencias, detén la aplicación y cambia la configuración local de ruta de forma deliberada; no sobrescribas en caliente el archivo activo ni copies solo `.db` mientras haya WAL activo.
 
 No guardes secretos en configuración versionada.
 
@@ -59,7 +59,25 @@ No guardes secretos en configuración versionada.
 dotnet ef migrations add NombreDescriptivo --project src/DeveloperControlCenter.Infrastructure --startup-project src/DeveloperControlCenter.Api --output-dir Persistence/Migrations
 ```
 
-INC-00 instala la migración inicial automáticamente al iniciar la API. La base local no es un artefacto versionado.
+La migración inicial y posteriores se aplican con la protección de backup/staging descrita arriba. La base local no es un artefacto versionado.
+
+## Runtime Windows local
+
+El launcher de bandeja está en `src/DeveloperControlCenter.Launcher`. Compila el frontend y publica el launcher para Windows x64:
+
+```powershell
+cd src/frontend
+npm ci
+npm run build
+cd ../..
+dotnet publish src/DeveloperControlCenter.Launcher -c Release -r win-x64 --self-contained true -o .artifacts/windows-x64
+```
+
+Ejecuta `DeveloperControlCenter.Launcher.exe`. La app inicia la API en `http://127.0.0.1:5191`, espera a que las migraciones seguras terminen y abre esa URL fija en el navegador predeterminado. React se sirve desde `wwwroot`; en ejecución no requiere Vite, Node, IIS, Docker ni un servicio de Windows. El menú de bandeja permite volver a abrir DCC o salir. **Exit** detiene coordinadamente el host y libera el lock de la base.
+
+Solo se acepta una instancia local. Un segundo launcher abre la instancia existente únicamente después de verificar su ejecutable mediante una tubería local de usuario y un desafío; si el puerto está ocupado o la instancia no se puede comprobar, muestra conflicto y no inicia/migra otra base. El puerto queda enlazado exclusivamente a loopback. `/health` no sirve por sí solo para identificar la instancia. OpenAPI está disponible en Development/Testing, no en Production.
+
+El publish se detiene si falta `src/DeveloperControlCenter.Api/wwwroot/index.html`; por eso el build de npm es requisito de empaquetado, no una dependencia del runtime. Para desarrollar se conservan `dotnet run` y el proxy de Vite documentados arriba.
 
 ## Inventario local (INC-01)
 

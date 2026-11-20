@@ -1,6 +1,6 @@
 # STAB-02C — Certificación portable Windows x64
 
-**Estado:** PARCIAL. Build limpio y ZIP certificados; la prueba HTTP del ZIP 0.1.1 está bloqueada por conectividad local entre procesos en el entorno y el cierre manual quedó pendiente.
+**Estado:** COMPLETO. El build limpio, el ZIP 0.1.1, la certificación manual HTTP/persistencia y la validación SQLite de solo lectura están documentados.
 **Fecha:** 20/11/2026.  
 **Rama:** `feature/STAB-01-windows-startup`.  
 **Commit base de empaquetado:** `f5aa77e`.  
@@ -69,6 +69,28 @@ La acción de salida en bandeja fue confirmada manualmente por el usuario; la au
 - Quedan sin ejecutar en esta ronda: extracción nueva, HTTP de `/health`, React/API, bandeja, cierre coordinado y persistencia tras reinicio. La evidencia de ejecución anterior del ZIP 0.1.1 sigue documentada en la sección STAB-02C.1 y permanece parcial.
 
 La causa no se atribuye al launcher: el entorno volvió a impedir una petición HTTP local entre procesos incluso contra el servidor de control. STAB-02C permanece **PARCIAL** hasta repetir esta certificación en una sesión Windows donde el servidor de control responda correctamente.
+
+## STAB-02C.2 — Integridad SQLite y cierre de certificación
+
+El usuario confirmó manualmente en una sesión Windows normal de PowerShell que el ZIP 0.1.1 exacto respondió HTTP 200 en `/health`, `/` y `/api/projects/`; React cargó, y el proyecto sintético se conservó después de cerrar y reabrir DCC con el mismo ID `beeee35a-a218-4344-b47e-9de0f3533e48`. Reportó un solo proyecto, segundo cierre correcto, proceso terminado, puerto 5191 libre, lock disponible y WAL/SHM ausentes al cerrar.
+
+Esta sesión verificó antes de abrir SQLite que no había proceso `DeveloperControlCenter.Launcher` y que no existía listener en 5191. La base comprobada fue exclusivamente `C:\Users\jdojeda\AppData\Local\Temp\DCC-Manual-f8f201f2fba74e789a3d128d8c29a4be\dcc-test.db`; se rechazó explícitamente usar la ruta Personal de LocalAppData.
+
+Se utilizó `Microsoft.Data.Sqlite` de las dependencias Release existentes del proyecto, `Mode=ReadOnly` y `PRAGMA query_only=ON`. Antes de consultar los datos se confirmó en `sqlite_master` que el nombre real de la tabla es `Projects`; `PRAGMA table_info('Projects')` mostró `Id, Name, Description, CreatedAtUtc, UpdatedAtUtc`.
+
+| Consulta | Resultado |
+|---|---|
+| `PRAGMA integrity_check` | `ok` |
+| `PRAGMA foreign_key_check` | 0 filas |
+| `SELECT COUNT(*) FROM __EFMigrationsHistory` | 14 |
+| `SELECT COUNT(*) FROM Projects` | 1 |
+| `SELECT COUNT(*) FROM Projects WHERE lower(CAST(Id AS TEXT)) = lower($id)` | 1 para el ID esperado |
+
+El ID se almacenó en SQLite en mayúsculas (`BEEEE35A-A218-4344-B47E-9DE0F3533E48`), equivalente al GUID informado. El único registro tiene nombre `STAB-02C2-PRUEBA-PERSISTENCIA`; no hay duplicados.
+
+Después de cerrar la conexión de lectura, el archivo principal seguía presente y SQLite mostraba `dcc-test.db-wal` de 0 bytes y `dcc-test.db-shm` de 32,768 bytes. No se borraron ni alteraron manualmente. La base se abrió en modo lectura y las consultas fueron exclusivamente de lectura; no se ejecutaron migraciones, reparaciones ni sentencias de escritura. La ausencia de sidecars fue reportada por el usuario tras el cierre de DCC; su presencia posterior a la inspección SQLite queda registrada como estado observado tras esa lectura, sin atribuir su origen con certeza.
+
+Con la evidencia manual del usuario para HTTP, React, reapertura y segundo cierre, más la validación SQLite independiente, STAB-02C queda **COMPLETO**. No se hizo merge; `main` y `develop` permanecen intactas.
 
 ## STAB-02C.1 — Build limpio y reproducibilidad
 

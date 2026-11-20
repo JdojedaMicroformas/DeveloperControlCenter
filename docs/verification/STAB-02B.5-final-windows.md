@@ -44,19 +44,76 @@ Lectura SQLite de solo lectura sobre la base temporal, después de las pruebas:
 - Proyecto sintético `STAB-02B.4 Certification`: una fila, ID `2A169DD6-5AA1-497B-AF52-C98348DE0DAA`.
 - La consulta usó modo SQLite `read-only` y `query_only=ON`.
 
-## Fases 3 y 4 — Reapertura y cierre final
+## Fases 1 y 2 — Publicación previa y reapertura
 
-**No certificadas.** Se creó un directorio de publicación nuevo bajo `.artifacts`, sin reutilizar una publicación anterior. La publicación autocontenida `win-x64` no pudo completarse: la restauración específica para `win-x64` terminó con código 1 después de “Determinando los proyectos que se van a restaurar”, sin producir un diagnóstico accionable. Los intentos de `publish --no-restore` tampoco completaron; MSBuild terminó con “ERROR al compilar” y cero advertencias/errores. El registro de diagnóstico está en `.artifacts/stab02b5-publish-diagnostic.txt`.
+La publicación previa se identificó como la misma ruta y el mismo ejecutable registrados para PID `12296` en STAB-02B.4. Su log anterior registró `ready` en `http://127.0.0.1:5191` y después `shutdown-complete`; incluye configuración Production, `wwwroot/index.html`, JS/CSS versionados y runtime autocontenido .NET 10.0.13. No se modificó esa carpeta.
 
-No se inició un EXE viejo como sustituto de la publicación limpia. En consecuencia, no se verificaron con la misma base el host reabierto, `/health`, React, el ID del proyecto después del reinicio ni un cierre final desde la bandeja. El directorio temporal y la base previa se conservaron. La integridad indicada arriba acredita el estado posterior a las validaciones, no una persistencia tras reiniciar el launcher.
+Se reabrió esa versión anterior con `ASPNETCORE_ENVIRONMENT=Production`, `Database:Profile=Personal` y la misma ruta absoluta `C:\Desarrollo\DeveloperControlCenter\.artifacts\stab-02b4-runtime-6046c42e7ad14665b49b6b31099a1cd5\personal.db`. PID `68884` quedó como dueño de `127.0.0.1:5191`.
+
+Solicitudes desde otro proceso, con `curl.exe --noproxy "*"`:
+
+| Solicitud | Resultado |
+|---|---|
+| `GET /health` | HTTP 200, `{"status":"Healthy"}`. |
+| `GET /` | HTTP 200, 568 bytes de HTML React. |
+| `GET /api/projects/` | HTTP 200; proyecto `STAB-02B.4 Certification`, ID `2a169dd6-5aa1-497b-af52-c98348de0daa`, aparece una vez. |
+| `GET /assets/index-DfeRf0Xi.js` | HTTP 200, 333,898 bytes. |
+
+La base, consultada en modo de solo lectura mientras el host estaba activo, devolvió `integrity_check=ok`, cero errores de `foreign_key_check`, 14 migraciones y una sola fila del proyecto con el ID esperado. Esto certifica la recuperación de los datos tras reiniciar la publicación previa.
+
+## Fase 3 — Cierre manual de la reapertura previa
+
+El usuario confirmó que eligió **Salir** para PID `68884`. Después: el proceso ya no existía, no hubo listener en 5191, el log registró `shutdown-complete` con `sqliteLockHeld=false`, el lock pudo readquirirse/liberarse y SQLite mantuvo `integrity_check=ok`, cero errores FK, 14 migraciones y el proyecto sintético. La confirmación fue manual del usuario; Computer Use no observó la bandeja.
+
+## Fases 4 y 5 — Diagnóstico y publicación limpia
+
+Entorno comprobado:
+
+- SDK .NET: `10.0.402`.
+- Fuentes NuGet registradas: `nuget.org` y `Microsoft Visual Studio Offline Packages`.
+- Los paquetes de runtime `win-x64` 10.0.13 para .NET, ASP.NET Core y Windows Desktop existen en la caché NuGet local.
+- `NuGetAudit` se deshabilitó solo para el restore diagnóstico, sin cambiar configuración global. La conectividad externa a NuGet no se certificó porque las dependencias requeridas estaban disponibles en caché.
+- RuntimeIdentifier: `win-x64`; `SelfContained=true`.
+
+En el contexto de ejecución aislado, el restore tradicional falló durante `_GenerateRestoreProjectPathWalk` con tareas MSBuild que terminaron en error sin código NuGet ni mensaje de paquete. El restore con evaluación de grafo estático terminó con código 0. Una prueba de control encontró el mismo aislamiento de loopback: servidor y cliente en el proceso aislado no se conectaban (`curl 7`), mientras que la misma prueba local fuera de ese aislamiento devolvió HTTP 200. La evidencia comparativa atribuye el bloqueo a la capa de ejecución aislada, no a un paquete ausente ni a un fallo de compilación del proyecto.
+
+Fuera del aislamiento, los comandos normales terminaron correctamente:
+
+```powershell
+dotnet restore src\DeveloperControlCenter.Launcher\DeveloperControlCenter.Launcher.csproj --runtime win-x64 --verbosity diagnostic -p:NuGetAudit=false
+dotnet publish src\DeveloperControlCenter.Launcher\DeveloperControlCenter.Launcher.csproj -c Release -r win-x64 --self-contained true --no-restore -o .artifacts\stab02b5-publish-clean-bac3e10a44e84efc82889226290fa185
+```
+
+Restore y publish: código 0, 0 advertencias, 0 errores. La publicación nueva contiene EXE, DLL, deps/runtimeconfig, configuración Production, `wwwroot/index.html` y los assets JS/CSS; runtimeconfig declara `Microsoft.NETCore.App`, `Microsoft.WindowsDesktop.App` y `Microsoft.AspNetCore.App` 10.0.13.
+
+La publicación nueva se inició después de liberar la instancia anterior, manteniendo exactamente la misma SQLite temporal. PID `58388` corresponde al EXE de `.artifacts/stab02b5-publish-clean-bac3e10a44e84efc82889226290fa185` y posee `127.0.0.1:5191`.
+
+Desde otro proceso, la publicación limpia respondió:
+
+| Solicitud | Resultado |
+|---|---|
+| `GET /health` | HTTP 200, `{"status":"Healthy"}`. |
+| `GET /` | HTTP 200, HTML React de 568 bytes. |
+| `GET /api/projects/` | HTTP 200; el proyecto sintético y su ID esperado aparecen una vez. |
+| `GET /assets/index-DfeRf0Xi.js` | HTTP 200, 333,898 bytes. |
+
+La verificación de solo lectura mientras el host nuevo estaba activo dio `integrity_check=ok`, cero errores FK, 14 migraciones y una sola fila para el ID esperado. El usuario confirmó que eligió **Salir** para PID `58388`. Después, el proceso estaba ausente, no había listener, el log registró `shutdown-complete` con `sqliteLockHeld=false` y el lock se pudo readquirir/liberar. La comprobación SQLite final continuó en `ok`, con cero errores FK, 14 migraciones y una fila sintética con el ID esperado.
 
 ## Evidencias
 
 - `.artifacts/stab-02b4-runtime-6046c42e7ad14665b49b6b31099a1cd5/launcher-startup.jsonl`: evento final `shutdown-complete`.
 - `.artifacts/stab-02b4-runtime-6046c42e7ad14665b49b6b31099a1cd5/interactive-run.txt`: ruta explícita de la base configurada al iniciar la instancia original.
-- `.artifacts/stab-02b5-publish-diagnostic.txt`: diagnóstico del intento de publicación limpia.
+- `.artifacts/stab-02b4-runtime-6046c42e7ad14665b49b6b31099a1cd5/reopen-final-http.txt`: PID, dueño del listener y resultados HTTP.
+- `.artifacts/stab-02b4-runtime-6046c42e7ad14665b49b6b31099a1cd5/launcher-reopen-final.jsonl`: arranque de la reapertura actual.
+- `.artifacts/stab-02b4-runtime-6046c42e7ad14665b49b6b31099a1cd5/clean-publish-http.txt`: resultados HTTP de la publicación limpia.
+- `.artifacts/stab-02b4-runtime-6046c42e7ad14665b49b6b31099a1cd5/launcher-clean-publish.jsonl`: diagnóstico de arranque de la publicación limpia.
+- `.artifacts/stab02b5-dotnet-restore-win-x64-diagnostic.log`: restore fallido dentro del aislamiento.
+- `.artifacts/stab02b5-dotnet-restore-win-x64-static-graph.log`: restore con grafo estático aprobado.
+- `.artifacts/stab02b5-publish-escalated-logs/`: restore y publish limpios aprobados fuera del aislamiento.
 - `.artifacts/stab-02b4-db-snapshot.py`: consulta SQLite de integridad, migraciones y proyectos en modo solo lectura.
 
 ## Clasificación
 
-**STAB-02B.5: PARCIAL.** El cierre inicial confirmado por el usuario liberó proceso, puerto y lock; toda la suite solicitada pasó y los datos existentes permanecen íntegros. Falta la reapertura con publicación limpia y el cierre final posterior. React Doctor también queda pendiente por DNS. No avanzar a STAB-02C.
+**STAB-02B.5: COMPLETO.** La publicación previa y la publicación limpia se iniciaron realmente con la misma base temporal, ambas recuperaron el proyecto vía API sin duplicados y pasaron HTTP e integridad SQLite. Las dos salidas manuales desde la bandeja fueron seguidas por la desaparición del proceso/listener, `shutdown-complete`, liberación del lock y una comprobación final íntegra de la base. La publicación limpia `win-x64` queda certificada por separado con HTTP real.
+
+El diagnóstico encontró que la capa de ejecución aislada causaba los fallos de restore/procesos MSBuild y de loopback; restore y publish normales pasaron fuera de ese aislamiento. React Doctor continúa pendiente por DNS (`ENOTFOUND`), sin bloquear la certificación. No avanzar a STAB-02C sin autorización.

@@ -32,7 +32,7 @@ Se verificaron contra [GitHub App permissions required for REST API endpoints](h
 
 | Consulta remota | Endpoint | Permiso de repositorio |
 | --- | --- | --- |
-| Repositorios permitidos de la instalación | `GET /installation/repositories` | Metadata: read |
+| Repositorios permitidos de la instalación | `GET /installation/repositories` | Metadata: read (baseline; el endpoint de installation token no requiere permiso adicional) |
 | Ramas y commits | `GET /repos/{owner}/{repo}/branches`, `GET /commits` | Contents: read |
 | Pull requests y reviews | `GET /pulls`, `GET /pulls/{number}/reviews` | Pull requests: read |
 | Commit statuses | `GET /commits/{ref}/statuses` | Commit statuses: read |
@@ -49,4 +49,4 @@ Se extraen claves candidatas (`ABC-123`) de ramas, títulos de commits y título
 
 ## Certificación real
 
-La suite usa respuestas HTTP simuladas y SQLite temporal; no prueba credenciales ni permisos de una cuenta real. Para certificación real, sigue `docs/verification/inc-04-github-certification.md`. La ausencia actual de una GitHub App instalada deja la certificación real explícitamente pendiente. Jira Cloud de INC-03.2 también está pendiente por falta de credenciales.
+La suite usa respuestas HTTP simuladas y SQLite temporal; no prueba por sí sola credenciales ni permisos de una cuenta real. INC-04.1 verificó parcialmente una GitHub App real, un repositorio público, la recuperación de la clave desde Windows Credential Manager, sincronización, reinicio y caché offline. El acceso real a un repositorio privado y PR/reviews/CI reales permanece pendiente; consulta `docs/verification/inc-04-github-certification.md`. Jira Cloud de INC-03.2 también está pendiente por falta de credenciales.

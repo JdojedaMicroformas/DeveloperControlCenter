@@ -1,0 +1,90 @@
+# REL-02A — Certificación técnica de GitHub
+
+**Resultado:** **PARCIAL**. Las pruebas automatizadas simuladas pasaron y el defecto de sincronización parcial fue corregido. No se utilizaron credenciales reales; la certificación contra un repositorio privado y sus recursos reales queda pendiente por alcance de esta fase.
+
+## Preparación y seguridad del entorno
+
+- Rama: feature/REL-02-integrations-certification; base de certificación documental `740f99f`.
+- `main` y `develop` no se modificaron. No se inició conexión real ni operación remota.
+- Las pruebas de integración crean SQLite temporal exclusiva; no se inició el host con perfil Personal ni se accedió a la base Personal.
+- La matriz `docs/release/REL-02-test-matrix.md` fue revisada y registrada en el commit `740f99f`.
+- Respaldos confirmados por lectura Git, sin modificación: `backup/develop-pre-rel-01` = `8b2a2581d1596c6fd6daeb00c180e39887392f2f`; `backup/develop-pre-stab-02c` = `9226fde54de070cd9bbd0463461f58215442d3a0`.
+
+## Inventario técnico del conector
+
+### Autenticación y credenciales
+
+`GitHubRemoteClient.cs` genera JWT RS256 con App ID, `iat` un minuto atrasado y expiración de nueve minutos. Solicita tokens de instalación con `POST /app/installations/{installation_id}/access_tokens`; el token se guarda en memoria por App ID/Installation ID y se renueva cuando faltan cinco minutos o menos para expirar. La fábrica se registra como singleton en `ApiHost`, por lo que su caché vive en memoria durante la instancia.
+
+`WindowsGitHubPrivateKeyStore.cs` usa Win32 Credential Manager (`CredWriteW`, `CredReadW`, `CredDeleteW`) en la clave por instalación `DeveloperControlCenter:GitHubApp:{id}`. `GitHubInstallation` no contiene campo de PEM/token; el request local recibe PEM al configurar y las respuestas `GitHubInstallationView` no lo incluyen. `GitHubApiTests.InstallationSyncPersistsOfflineCacheAndNeverReturnsPrivateKey` verifica que la clave PEM no vuelve en la respuesta. La interacción con el almacén real no se ejecutó aquí y requiere verificación Windows con una instalación autorizada; la conclusión actual sobre la API del almacén procede de inspección del código.
+
+### Endpoints remotos, permisos y pruebas
+
+| Operación remota | Endpoint consumido | Permiso de repositorio documentado | Código y evidencia |
+|---|---|---|---|
+| Emitir token de instalación | POST `/app/installations/{id}/access_tokens` | Autenticación de GitHub App; no es una escritura de negocio | `GitHubRemoteClient.GetInstallationTokenAsync`; prueba JWT/renovación y conteo del POST. |
+| Repositorios concedidos | GET `/installation/repositories` | Metadata: read es la configuración base de la App; la referencia del endpoint de installation token no exige permiso granular adicional | `GetInstallationRepositoriesAsync`; paginación y repositorio privado sintético cubiertos por `ClientPaginatesCachesTokensRenewsBeforeExpiryAndOnlyReadsRepositoryData`, además de respuesta vacía. |
+| Ramas y commits | GET `/repos/{owner}/{repo}/branches`, `/commits` | Contents: read | `GetRepositoryItemsAsync`; lista de ramas vacía y commit sintético cubiertos por el handler. |
+| Pull requests y revisiones | GET `/repos/{owner}/{repo}/pulls`, `/pulls/{number}/reviews` | Pull requests: read | Prueba de PR open/closed/merged y reviews vacías o múltiples. Las revisiones se solicitan por PR. |
+| Estados de commit | GET `/repos/{owner}/{repo}/commits/{sha}/statuses` | Commit statuses: read | El fixture cubre pending/success/failure. |
+| Check Runs | GET `/repos/{owner}/{repo}/commits/{sha}/check-runs` | Checks: read | El fixture cubre queued/pending, success y failure. |
+| Workflow Runs | GET `/repos/{owner}/{repo}/actions/runs` | Actions: read | El fixture cubre in_progress, success y failure. |
+
+La tabla se cotejó con [permisos requeridos por endpoints para GitHub Apps](https://docs.github.com/en/rest/authentication/permissions-required-for-github-apps), la [lista de repositorios accesibles a la instalación](https://docs.github.com/en/rest/apps/installations#list-repositories-accessible-to-the-app-installation), y las referencias oficiales de [commits](https://docs.github.com/en/rest/commits/commits), [pull requests](https://docs.github.com/en/rest/pulls/pulls), [reviews](https://docs.github.com/en/rest/pulls/reviews), [statuses](https://docs.github.com/en/rest/commits/statuses), [checks](https://docs.github.com/en/rest/checks/runs) y [workflow runs](https://docs.github.com/en/rest/actions/workflow-runs). No se solicita permiso de escritura.
+
+Los métodos POST/PUT/DELETE de `GitHubEndpoints` guardan configuración o asociaciones locales. En el cliente remoto, la única solicitud POST es la emisión del token; consultas de datos usan GET. Redirecciones están desactivadas y URLs verificadas contra HTTPS y host exacto `api.github.com`, incluso para `Link: rel="next"`.
+
+### Paginación, límites y errores
+
+- `GetAllAsync` usa `per_page=100`, sigue `Link` y limita cada operación a 20 páginas; si hay una página adicional, devuelve error explícito en lugar de truncar silenciosamente.
+- La sincronización procesa como máximo 100 PRs y descarga hasta 100 commits para cache, pero consulta statuses/check runs solo para los primeros 30 commits. Son límites observables; no equivalen a cobertura histórica ilimitada.
+- 401 se clasifica InvalidCredentials; 403 como InsufficientPermissions, salvo rate limit; 404 devuelve un mensaje genérico que no distingue ausencia de falta de autorización; 429 y 403 de límite se clasifican RateLimited.
+- 408/502/503/504, timeout y fallo de transporte se clasifican Offline. 500 se clasifica Error. El cuerpo upstream no se incluye en mensajes públicos. Las excepciones se traducen a texto seguro y el cliente no registra cuerpos ni Authorization.
+- Se reintentan 429 y 403 identificados como límite, con un máximo total de tres intentos. `Retry-After` y `X-RateLimit-Reset` se acotan a 1–60 segundos; el límite secundario usa espera acotada/cancelable. 5xx y timeout no tienen retry automático.
+
+### Caché y sincronización
+
+`GitHubApplicationService` identifica repositorios por ID GitHub, hace upsert de repositorios y elementos por `(GitHubRepositoryId, Kind, ExternalKey)` y mantiene asociaciones locales. Los fallos no eliminan filas: los elementos afectados se marcan stale, el último error se guarda redactado y la consulta local sigue disponible. `GitHubApiTests.InstallationSyncPersistsOfflineCacheAndNeverReturnsPrivateKey` verifica sincronización, rename/ID, persistencia de asociación Jira confirmada/descartada tras sincronizar de nuevo, error offline y recuperación de datos cacheados.
+
+No hay vencimiento automático de caché por edad. `IsStale` pasa a true al fallar una sincronización; un repositorio cacheado que nunca volvió a sincronizarse no se marca stale solo por transcurrir el tiempo. La matriz de REL-02 pedía validar caché caducada: ese criterio queda **NO VERIFICADO** hasta que se defina un TTL o semántica de antigüedad. Una lectura remota exitosa tampoco elimina elementos antiguos que ya no aparecen en una respuesta; esto preserva historial, pero la UI no distingue claramente dato histórico ausente del actual.
+
+## Resultados automatizados
+
+Los siguientes casos se ejecutaron con handlers HTTP simulados y SQLite temporal; no representan certificación real de GitHub:
+
+| Escenario | Estado | Prueba/evidencia |
+|---|---|---|
+| JWT RS256, claims y expiración; token cacheado y renovación antes del vencimiento | APROBADO | `AppJwtIsRs256SignedAndExpiresWithinTenMinutes`, `ClientPaginatesCachesTokensRenewsBeforeExpiryAndOnlyReadsRepositoryData`. |
+| PEM inválido antes de cualquier petición | APROBADO | `InvalidPrivateKeyIsRejectedBeforeMakingAnyRequest`. |
+| Repositorio privado sintético, rename por ID estable, paginación y lista vacía | APROBADO | `ClientPaginatesCachesTokensRenewsBeforeExpiryAndOnlyReadsRepositoryData`, `EmptyInstallationRepositoryListIsAValidResponse`. |
+| PR open/closed/merged; PR sin reviews y con múltiples reviews | APROBADO | `ClientPaginatesCachesTokensRenewsBeforeExpiryAndOnlyReadsRepositoryData`, `PullRequestsCanHaveNoReviewsOrMultipleReviews`. |
+| Commit statuses y checks/workflows pending, success, failure | APROBADO | `ClientPaginatesCachesTokensRenewsBeforeExpiryAndOnlyReadsRepositoryData`. |
+| 401, 403, 404, 429, 500 y 503 | APROBADO | `UnauthorizedInstallationMapsToInvalidCredentialsWithoutLoggingResponseBody`, `InstallationWithoutRepositoryAccessMapsToInsufficientPermissions`, `RepositoryHttpErrorsAreClassifiedAndResponseBodiesAreRedacted`, `RateLimitIsRetriedWithABoundedRetryAfter`, `PersistentRateLimitStopsAfterThreeAttempts`. |
+| Timeout y fallo de red | APROBADO | `RequestTimeoutIsClassifiedAsOfflineWithoutLeakingTransportDetails`, `NetworkFailureIsClassifiedAsOfflineWithoutLeakingTransportDetails`. |
+| Caché SQLite/offline, asociaciones manuales y textos con token sintético | APROBADO | `InstallationSyncPersistsOfflineCacheAndNeverReturnsPrivateKey`. La prueba de texto comprueba redacción de un patrón falso; no usa secreto real. |
+| Fallo parcial de un repo no avanza `LastSuccessfulSyncAtUtc` y conserva cache stale | APROBADO tras corrección | `PartialRepositoryFailurePreservesPreviousSuccessfulSyncTimestampAndCache`. |
+| Credencial ausente al sincronizar marca InvalidCredentials y conserva cache stale | APROBADO tras corrección | `MissingCredentialOnSyncMarksInstallationInvalidAndRetainsStaleCache`; la clave fue eliminada del almacén falso en memoria, no del Credential Manager real. |
+| Caché vencida únicamente por edad | NO VERIFICADO | No hay TTL configurado/implementado actualmente. |
+| Recuperación de token desde Credential Manager real y repo privado real | REQUIERE CREDENCIALES REALES | Prohibido por el alcance actual; revisión del adaptador no sustituye la prueba real. |
+| PR/reviews/CI reales privados y permisos instalados | REQUIERE CREDENCIALES REALES | No hubo solicitudes reales durante esta certificación. |
+
+## Defecto y corrección
+
+`GitHubApplicationService.SynchronizeAsync` asignaba `LastSuccessfulSyncAtUtc` incluso si uno o varios repositorios fallaban mientras la instalación respondía. Esto hacía que un resultado parcial pareciera sincronización totalmente exitosa. La corrección solo avanza la fecha y marca Connected cuando todos los repositorios terminan; un resultado parcial conserva la fecha exitosa anterior, su error y los datos cacheados como stale. Se añadió la regresión de persistencia indicada arriba.
+
+Además, la lectura de clave desde `ClientAsync` ocurría fuera del `try/catch` de la sincronización. Si faltaba una credencial en Credential Manager, HTTP devolvía 401 pero la instalación no persistía `InvalidCredentials` ni marcaba la caché stale. La lectura ahora está dentro del manejo existente de `GitHubRemoteException`; la prueba borra solo la clave del `FakeKeyStore` y demuestra estado redactado y caché recuperable. No se modificaron esquemas ni se agregó funcionalidad ajena a la certificación.
+
+También se corrigió una frase obsoleta en `docs/architecture/github-integration.md` que decía que no había GitHub App instalada. La evidencia versionada de INC-04.1 ya certifica parcialmente una App pública real. La documentación ahora refleja ese estado y aclara el permiso base de metadata para el endpoint de instalación.
+
+## Validaciones ejecutadas
+
+- `dotnet build DeveloperControlCenter.sln -c Release`: aprobado, 0 advertencias y 0 errores.
+- `dotnet test DeveloperControlCenter.sln -c Release --no-build`: aprobado, 153/153 (41 unitarias, 109 integración, 3 launcher), 0 fallos/omitidas.
+- Suite filtrada `FullyQualifiedName~GitHub`: 21/21 aprobadas.
+- `dotnet ef migrations has-pending-model-changes ... --no-build`: sin cambios pendientes. EF Tools 10.0.9 avisa que el runtime es 10.0.13.
+- No se modificaron modelos ni migraciones; no se ejecutó npm porque el frontend no cambió.
+- `git diff --check`: resultado se registrará junto al commit de este informe después de revisar el diff.
+
+## Límites y dictamen
+
+REL-02A queda **PARCIAL**: la cobertura automatizada de protocolo, errores, caché, redacción y sincronización pasó; no se usaron credenciales reales conforme a la restricción. Quedan pendientes el repositorio privado, PR/reviews/CI reales, validación efectiva del almacén Windows con una conexión autorizada y definir/validar vencimiento temporal de caché. No se inició REL-02B ni se tocó Jira, `main`, `develop`, una base Personal ni recursos remotos.

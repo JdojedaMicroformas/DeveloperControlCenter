@@ -70,8 +70,12 @@ public sealed class GitHubApplicationService(ControlCenterDbContext database, IG
     {
         var installation = await GetInstallationAsync(id, cancellationToken);
         IReadOnlyList<RemoteGitHubRepository> remoteRepositories;
-        var client = await ClientAsync(installation, cancellationToken);
-        try { remoteRepositories = await client.GetInstallationRepositoriesAsync(cancellationToken); }
+        IGitHubRemoteClient client;
+        try
+        {
+            client = await ClientAsync(installation, cancellationToken);
+            remoteRepositories = await client.GetInstallationRepositoriesAsync(cancellationToken);
+        }
         catch (GitHubRemoteException ex)
         {
             installation.State = ex.State; installation.LastError = ex.PublicMessage; installation.RateLimitResetAtUtc = ex.ResetAtUtc;
@@ -108,7 +112,12 @@ public sealed class GitHubApplicationService(ControlCenterDbContext database, IG
             }
             await database.SaveChangesAsync(cancellationToken);
         }
-        installation.State = stale ? installation.State : GitHubConnectionState.Connected; installation.LastSuccessfulSyncAtUtc = timeProvider.GetUtcNow(); installation.LastError = stale ? installation.LastError : null;
+        if (!stale)
+        {
+            installation.State = GitHubConnectionState.Connected;
+            installation.LastSuccessfulSyncAtUtc = timeProvider.GetUtcNow();
+            installation.LastError = null;
+        }
         installation.LastFullSyncAtUtc = timeProvider.GetUtcNow();
         await database.SaveChangesAsync(cancellationToken);
         return new GitHubSyncResult(id, remoteRepositories.Count, itemCount, timeProvider.GetUtcNow(), stale, stale ? "Algunos repositorios conservaron su caché anterior por errores de acceso o red." : null);

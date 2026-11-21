@@ -107,6 +107,20 @@ public sealed class GitHubRemoteClientTests
     }
 
     [Fact]
+    public async Task PersistentRateLimitStopsAfterThreeAttempts()
+    {
+        using var rsa = RSA.Create(2048);
+        var clock = new TestClock(DateTimeOffset.UtcNow);
+        var handler = new RecordingHandler(clock) { RateLimitEveryRepositoryRequest = true };
+        var client = new GitHubRemoteClientFactory(clock, new HandlerFactory(handler)).Create(1234, 5678, rsa.ExportRSAPrivateKeyPem());
+
+        var error = await Assert.ThrowsAsync<GitHubRemoteException>(() => client.GetInstallationRepositoriesAsync(CancellationToken.None));
+
+        Assert.Equal(GitHubConnectionState.RateLimited, error.State);
+        Assert.Equal(3, handler.Requests.Count(request => request.Method == HttpMethod.Get && request.Path.StartsWith("/installation/repositories", StringComparison.Ordinal)));
+    }
+
+    [Fact]
     public async Task InstallationWithoutRepositoryAccessMapsToInsufficientPermissions()
     {
         using var rsa = RSA.Create(2048);
@@ -130,6 +144,68 @@ public sealed class GitHubRemoteClientTests
         Assert.DoesNotContain("proxy", error.Message, StringComparison.OrdinalIgnoreCase);
     }
 
+    [Fact]
+    public async Task EmptyInstallationRepositoryListIsAValidResponse()
+    {
+        using var rsa = RSA.Create(2048);
+        var clock = new TestClock(DateTimeOffset.UtcNow);
+        var handler = new RecordingHandler(clock) { EmptyRepositoryList = true };
+        var client = new GitHubRemoteClientFactory(clock, new HandlerFactory(handler)).Create(1234, 5678, rsa.ExportRSAPrivateKeyPem());
+
+        var repositories = await client.GetInstallationRepositoriesAsync(CancellationToken.None);
+
+        Assert.Empty(repositories);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Unauthorized, GitHubConnectionState.InvalidCredentials)]
+    [InlineData(HttpStatusCode.Forbidden, GitHubConnectionState.InsufficientPermissions)]
+    [InlineData(HttpStatusCode.NotFound, GitHubConnectionState.Error)]
+    [InlineData(HttpStatusCode.InternalServerError, GitHubConnectionState.Error)]
+    [InlineData(HttpStatusCode.ServiceUnavailable, GitHubConnectionState.Offline)]
+    public async Task RepositoryHttpErrorsAreClassifiedAndResponseBodiesAreRedacted(HttpStatusCode status, GitHubConnectionState expectedState)
+    {
+        using var rsa = RSA.Create(2048);
+        var clock = new TestClock(DateTimeOffset.UtcNow);
+        var handler = new RecordingHandler(clock) { RepositoryResponseStatus = status };
+        var client = new GitHubRemoteClientFactory(clock, new HandlerFactory(handler)).Create(1234, 5678, rsa.ExportRSAPrivateKeyPem());
+
+        var error = await Assert.ThrowsAsync<GitHubRemoteException>(() => client.GetInstallationRepositoriesAsync(CancellationToken.None));
+
+        Assert.Equal(expectedState, error.State);
+        Assert.DoesNotContain("private-response-secret", error.PublicMessage, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task RequestTimeoutIsClassifiedAsOfflineWithoutLeakingTransportDetails()
+    {
+        using var rsa = RSA.Create(2048);
+        var clock = new TestClock(DateTimeOffset.UtcNow);
+        var handler = new RecordingHandler(clock) { Timeout = true };
+        var client = new GitHubRemoteClientFactory(clock, new HandlerFactory(handler)).Create(1234, 5678, rsa.ExportRSAPrivateKeyPem());
+
+        var error = await Assert.ThrowsAsync<GitHubRemoteException>(() => client.GetInstallationRepositoriesAsync(CancellationToken.None));
+
+        Assert.Equal(GitHubConnectionState.Offline, error.State);
+        Assert.DoesNotContain("sensitive-timeout-detail", error.PublicMessage, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task PullRequestsCanHaveNoReviewsOrMultipleReviews()
+    {
+        using var rsa = RSA.Create(2048);
+        var clock = new TestClock(DateTimeOffset.UtcNow);
+        var handler = new RecordingHandler(clock) { ReviewsPayload = "[]" };
+        var client = new GitHubRemoteClientFactory(clock, new HandlerFactory(handler)).Create(1234, 5678, rsa.ExportRSAPrivateKeyPem());
+
+        var withoutReviews = await client.GetRepositoryItemsAsync("octo", "sample", CancellationToken.None);
+        Assert.DoesNotContain(withoutReviews, item => item.Kind == GitHubItemKind.Review);
+
+        handler.ReviewsPayload = "[{\"id\":5,\"state\":\"APPROVED\",\"commit_id\":\"abc123\"},{\"id\":6,\"state\":\"CHANGES_REQUESTED\",\"commit_id\":\"def456\"}]";
+        var withMultipleReviews = await client.GetRepositoryItemsAsync("octo", "sample", CancellationToken.None);
+        Assert.Equal(2, withMultipleReviews.Count(item => item.Kind == GitHubItemKind.Review));
+    }
+
     private static byte[] DecodeBase64Url(string value) => Convert.FromBase64String(value.Replace('-', '+').Replace('_', '/') + new string('=', (4 - value.Length % 4) % 4));
 
     private sealed class TestClock(DateTimeOffset now) : TimeProvider
@@ -151,6 +227,11 @@ public sealed class GitHubRemoteClientTests
         public bool RateLimitNextRepositoryRequest { get; set; }
         public bool DenyRepositoryAccess { get; init; }
         public bool NetworkUnavailable { get; init; }
+        public bool Timeout { get; init; }
+        public bool EmptyRepositoryList { get; init; }
+        public bool RateLimitEveryRepositoryRequest { get; init; }
+        public HttpStatusCode? RepositoryResponseStatus { get; init; }
+        public string? ReviewsPayload { get; set; }
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
@@ -158,10 +239,19 @@ public sealed class GitHubRemoteClientTests
             Requests.Add(new RecordedRequest(request.Method, path, request.Headers.Authorization?.Parameter));
             if (NetworkUnavailable) throw new HttpRequestException("simulated proxy endpoint must not be exposed");
             if (path.Contains("/access_tokens", StringComparison.Ordinal)) return Task.FromResult(RejectToken ? Json(HttpStatusCode.Unauthorized, "private-response-secret") : Json(HttpStatusCode.Created, $"{{\"token\":\"ghs_simulated\",\"expires_at\":\"{clock.GetUtcNow().AddMinutes(10):O}\"}}"));
+            if (Timeout) throw new TaskCanceledException("sensitive-timeout-detail");
             if (path.StartsWith("/installation/repositories", StringComparison.Ordinal))
             {
+                if (RepositoryResponseStatus is { } responseStatus)
+                {
+                    var errorResponse = Json(responseStatus, "private-response-secret");
+                    if (responseStatus == HttpStatusCode.Forbidden) errorResponse.Headers.Add("X-RateLimit-Remaining", "100");
+                    return Task.FromResult(errorResponse);
+                }
                 if (DenyRepositoryAccess) { var denied = Json(HttpStatusCode.Forbidden, "private-response-secret"); denied.Headers.Add("X-RateLimit-Remaining", "100"); return Task.FromResult(denied); }
+                if (RateLimitEveryRepositoryRequest) { var limited = Json((HttpStatusCode)429, "private-response-secret"); limited.Headers.Add("Retry-After", "0"); return Task.FromResult(limited); }
                 if (RateLimitNextRepositoryRequest) { RateLimitNextRepositoryRequest = false; var limited = Json((HttpStatusCode)429, "{\"message\":\"rate limited\"}"); limited.Headers.Add("Retry-After", "0"); return Task.FromResult(limited); }
+                if (EmptyRepositoryList) return Task.FromResult(Json(HttpStatusCode.OK, "{\"repositories\":[]}"));
                 var second = path.Contains("page=2", StringComparison.Ordinal);
                 var response = Json(HttpStatusCode.OK, second
                     ? "{\"repositories\":[{\"id\":44,\"name\":\"renamed-private\",\"full_name\":\"octo/renamed-private\",\"private\":false,\"default_branch\":\"main\",\"owner\":{\"login\":\"octo\"}}]}"
@@ -172,7 +262,13 @@ public sealed class GitHubRemoteClientTests
             if (path.Contains("/branches?", StringComparison.Ordinal)) return Task.FromResult(Json(HttpStatusCode.OK, "[]"));
             if (path.Contains("/commits?", StringComparison.Ordinal)) return Task.FromResult(Json(HttpStatusCode.OK, "[{\"sha\":\"abc123\",\"html_url\":\"https://github.com/octo/sample/commit/abc123\",\"commit\":{\"message\":\"ABC-1 change\",\"author\":{\"date\":\"2026-11-18T12:00:00Z\"}}}]"));
             if (path.Contains("/pulls?", StringComparison.Ordinal)) return Task.FromResult(Json(HttpStatusCode.OK, "[{\"number\":2,\"title\":\"ABC-1 fix\",\"state\":\"open\",\"merged_at\":null,\"updated_at\":\"2026-11-18T12:00:00Z\",\"html_url\":\"https://github.com/octo/sample/pull/2\",\"head\":{\"sha\":\"abc123\",\"ref\":\"ABC-1-fix\"}},{\"number\":3,\"title\":\"closed PR\",\"state\":\"closed\",\"merged_at\":null,\"updated_at\":\"2026-11-18T12:00:00Z\",\"head\":{\"sha\":\"abc123\",\"ref\":\"bugfix\"}},{\"number\":4,\"title\":\"merged PR\",\"state\":\"closed\",\"merged_at\":\"2026-11-18T12:00:00Z\",\"updated_at\":\"2026-11-18T12:00:00Z\",\"head\":{\"sha\":\"abc123\",\"ref\":\"feature\"}}]"));
-            if (path.Contains("/reviews?", StringComparison.Ordinal)) return Task.FromResult(Json(HttpStatusCode.OK, "[{\"id\":5,\"state\":\"APPROVED\",\"commit_id\":\"abc123\",\"html_url\":\"https://github.com/octo/sample/pull/2\",\"submitted_at\":\"2026-11-18T12:00:00Z\"}]"));
+            if (path.Contains("/reviews?", StringComparison.Ordinal))
+            {
+                var reviews = path.Contains("/pulls/2/reviews", StringComparison.Ordinal)
+                    ? ReviewsPayload ?? "[{\"id\":5,\"state\":\"APPROVED\",\"commit_id\":\"abc123\",\"html_url\":\"https://github.com/octo/sample/pull/2\",\"submitted_at\":\"2026-11-18T12:00:00Z\"}]"
+                    : "[]";
+                return Task.FromResult(Json(HttpStatusCode.OK, reviews));
+            }
             if (path.Contains("/statuses?", StringComparison.Ordinal)) return Task.FromResult(Json(HttpStatusCode.OK, "[{\"id\":6,\"context\":\"unit\",\"state\":\"pending\",\"created_at\":\"2026-11-18T12:00:00Z\"},{\"id\":7,\"context\":\"build\",\"state\":\"success\",\"created_at\":\"2026-11-18T12:00:00Z\"},{\"id\":8,\"context\":\"test\",\"state\":\"failure\",\"created_at\":\"2026-11-18T12:00:00Z\"}]"));
             if (path.Contains("/check-runs?", StringComparison.Ordinal)) return Task.FromResult(Json(HttpStatusCode.OK, "{\"check_runs\":[{\"id\":7,\"name\":\"build\",\"status\":\"queued\",\"conclusion\":null,\"started_at\":null},{\"id\":8,\"name\":\"test\",\"status\":\"completed\",\"conclusion\":\"success\",\"started_at\":\"2026-11-18T12:00:00Z\"},{\"id\":9,\"name\":\"lint\",\"status\":\"completed\",\"conclusion\":\"failure\",\"started_at\":\"2026-11-18T12:00:00Z\"}]}"));
             if (path.Contains("/actions/runs?", StringComparison.Ordinal)) return Task.FromResult(Json(HttpStatusCode.OK, "{\"workflow_runs\":[{\"id\":8,\"name\":\"CI\",\"status\":\"in_progress\",\"conclusion\":null,\"head_sha\":\"abc123\",\"head_branch\":\"main\",\"html_url\":\"https://github.com/octo/sample/actions/runs/8\",\"updated_at\":\"2026-11-18T12:00:00Z\"},{\"id\":9,\"name\":\"CI success\",\"status\":\"completed\",\"conclusion\":\"success\",\"head_sha\":\"abc123\",\"head_branch\":\"main\",\"updated_at\":\"2026-11-18T12:00:00Z\"},{\"id\":10,\"name\":\"CI failed\",\"status\":\"completed\",\"conclusion\":\"failure\",\"head_sha\":\"abc123\",\"head_branch\":\"main\",\"updated_at\":\"2026-11-18T12:00:00Z\"}]}"));

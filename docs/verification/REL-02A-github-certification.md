@@ -88,3 +88,42 @@ También se corrigió una frase obsoleta en `docs/architecture/github-integratio
 ## Límites y dictamen
 
 REL-02A queda **PARCIAL**: la cobertura automatizada de protocolo, errores, caché, redacción y sincronización pasó; no se usaron credenciales reales conforme a la restricción. Quedan pendientes el repositorio privado, PR/reviews/CI reales, validación efectiva del almacén Windows con una conexión autorizada y definir/validar vencimiento temporal de caché. No se inició REL-02B ni se tocó Jira, `main`, `develop`, una base Personal ni recursos remotos.
+
+## REL-02A.1 — Preparación y prueba real controlada
+
+### Preparación verificada
+
+- Rama `feature/REL-02-integrations-certification`, HEAD `bb9588c2d81b8086d4adf63a2e5fad9e246feee8`; árbol limpio antes de esta actualización. `main` y `develop` no se modificaron.
+- Permisos mínimos documentados por endpoint: Metadata read (base para listar repositorios de instalación), Contents read (ramas/commits), Pull requests read (PR/reviews), Commit statuses read, Checks read y Actions read. No hay permisos `write` solicitados. El único `POST` remoto emite el token de instalación; las consultas de datos son `GET` a `api.github.com` por HTTPS.
+- El formulario local **GitHub → Agregar instalación** recibe App ID, Installation ID y PEM. La respuesta no devuelve el PEM; la clave se guarda bajo `DeveloperControlCenter:GitHubApp:{installation-guid}` en Windows Credential Manager. App ID e Installation ID son metadatos SQLite; los tokens de instalación viven en memoria.
+- Se consultó únicamente la lista de nombres de destinos de Credential Manager, sin leer blobs: `GitHubAppCredentialTargets=0` para el usuario Windows de esta sesión. Por tanto, no hay una entrada disponible en este perfil para verificar recuperación o autenticación ahora.
+- La evidencia de INC-04.1 identifica como único repositorio real observado uno público, sin PR ni resultados CI. No consta un repositorio privado de prueba seleccionado/autorizado para esta sesión.
+- No se abrió la base Personal, no se inició DCC contra una base real y no se realizó ninguna petición a GitHub en REL-02A.1. Con credencial no disponible y repositorio privado no identificado, se detuvieron las pruebas reales antes de conectarse.
+
+### Estado por escenario REL-02A.1
+
+| Escenario | Estado | Evidencia/limitación |
+|---|---|---|
+| Rama, árbol y documentación de permisos | APROBADO | HEAD indicado arriba; árbol limpio antes de editar este informe; permisos cotejados con arquitectura y matriz versionadas. |
+| Existencia de credencial de GitHub App en el perfil Windows actual | BLOQUEADO POR CREDENCIALES O PERMISOS | Enumeración de nombres de destino: cero entradas `DeveloperControlCenter:GitHubApp:`. No se accedió al contenido de credenciales. |
+| Repositorio privado autorizado seleccionado | BLOQUEADO POR CREDENCIALES O PERMISOS | La certificación real previa cubre solo un repositorio público; no se proporcionó/identificó uno privado autorizado para esta ejecución. |
+| Autenticación real, lectura privada y sincronización/cache real | BLOQUEADO POR CREDENCIALES O PERMISOS | No se hicieron llamadas remotas ni se usó SQLite Personal. |
+| PR, revisiones y CI reales | NO VERIFICADO | La evidencia anterior no encontró PR ni filas CI; la simulación automatizada no sustituye datos reales. |
+| Solo lectura y ausencia de escrituras de negocio | APROBADO POR REVISIÓN TÉCNICA; NO OBSERVADO EN TRÁFICO REAL EN ESTA SESIÓN | Código limita consultas de datos a GET; POST protocolario solo solicita token. Sin tráfico real de REL-02A.1. |
+| Errores 401/403/404/429/500, timeout y recuperación | APROBADO AUTOMATIZADO; NO VERIFICADO EN VIVO | Cobertura HTTP simulada y SQLite temporal descrita en la sección de pruebas automatizadas; no se provocaron condiciones en una cuenta real. |
+| Renovación/expiración de token | APROBADO AUTOMATIZADO; NO VERIFICADO EN VIVO | El token expira/renueva según pruebas con reloj/HTTP simulado; no se esperó ni invalidó un token real. |
+| Caché offline | APROBADO AUTOMATIZADO; CERTIFICACIÓN REAL PREVIA PARCIAL | INC-04.1 documenta una prueba offline real y recuperación para el repositorio público; no se repitió aquí. |
+| Caducidad por edad de caché | NO VERIFICADO | El conector no implementa TTL por edad. |
+
+### Pasos concretos para habilitar la certificación restante
+
+1. En Windows, confirmar que la GitHub App está instalada y que su propietario autorizó específicamente un repositorio privado de prueba. El usuario debe identificarlo en la sesión; no usar repositorios ajenos ni ampliar permisos durante la prueba.
+2. Iniciar DCC con `Database:PersonalPath` apuntando a una SQLite temporal exclusiva y verificar la ruta efectiva antes de iniciar el host. No reutilizar ni copiar `personal.db`.
+3. En **GitHub → Agregar instalación**, ingresar App ID, Installation ID y PEM directamente en la UI local. No pasar el PEM por chat, argumentos de proceso, archivos, shell history ni evidencia. Esto crea metadatos para la base aislada y almacena la clave en el Credential Manager del usuario actual bajo el nuevo ID local de instalación.
+4. Usar **Test access** y confirmar que aparece el repositorio privado autorizado; ejecutar **Sync** y registrar únicamente conteos, categorías de estado, fecha UTC redactada y resultado de persistencia. Comparar branches/SHAs y recursos solo cuando el propietario haya autorizado su consulta. No adjuntar nombres privados, payloads ni tokens.
+5. Reiniciar DCC manteniendo esa misma SQLite temporal y perfil Windows; comprobar recuperación de conexión, caché y lectura offline. Revisar logs únicamente por presencia/ausencia de secretos, sin copiar valores.
+6. Al terminar, borrar la conexión temporal desde DCC (el endpoint local de eliminación también elimina la clave asociada a Credential Manager), cerrar el host y conservar o retirar la base temporal según la política local. Si se instaló la App exclusivamente para esta certificación, el propietario puede desinstalarla/revocar el acceso desde GitHub después de completar la prueba; no cambiar permisos ni desinstalar una instalación productiva como parte de esta ejecución.
+
+### Dictamen REL-02A.1
+
+**PARCIAL — bloqueado para certificación real completa.** La auditoría de configuración y permisos se completó sin exponer secretos. No se ejecutó autenticación ni lectura real en esta sesión porque el perfil Windows no tiene destino de credencial GitHub App y no hay repositorio privado de prueba identificado como autorizado. Los resultados automatizados y la certificación real previa limitada a un repositorio público se mantienen diferenciados; no se presentan como evidencia de acceso privado. REL-02B no se inició.

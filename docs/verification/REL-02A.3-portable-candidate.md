@@ -1,6 +1,6 @@
 # REL-02A.3 — Candidato portable para certificación GitHub
 
-**Dictamen:** **BLOQUEADO para certificación**, candidato 0.1.2 generado y validado estáticamente. La suite .NET y el smoke test del ejecutable no se ejecutaron porque la instancia 0.1.1 del usuario está activa en el puerto 5191.
+**Dictamen final:** **APTO PARA CERTIFICACIÓN** en perfil SQLite temporal. El bloqueo inicial por el puerto 5191 se resolvió después de que el usuario cerró 0.1.1 y autorizó su uso. La suite completa, el ejecutable publicado, HTTP, persistencia y cierre del candidato 0.1.2 quedaron verificados. La instalación Personal no se actualizó.
 
 ## Procedencia
 
@@ -51,8 +51,48 @@ Esta operación queda pendiente de autorización y ventana de mantenimiento. No 
 3. No hay migraciones nuevas respecto al origen 0.1.1, así que no se espera incompatibilidad de esquema; el backup permanece como recuperación adicional.
 4. Si se requiere restaurar datos, mantener DCC cerrado, restaurar el backup validado a una ruta SQLite nueva, volver a verificar integridad/FK y cambiar la ruta local solo de forma deliberada. Conservar el archivo actual; no hay restauración automática.
 
-## Pendiente para dictamen APTO PARA CERTIFICACIÓN
+## REL-02A.3 — Reanudación y certificación final
 
-- Esperar una ventana autorizada, cerrar el DCC 0.1.1 sin terminación forzada y verificar puerto/lock libres.
-- Ejecutar la suite .NET completa y el smoke test del 0.1.2 extraído en una ubicación temporal, sin usar SQLite Personal para pruebas. Si la certificación de la configuración real GitHub exige la base Personal, hacerlo solo después de reabrir la instancia y seguir el alcance autorizado; nunca copiar credenciales.
-- Confirmar `/health`, `/`, asset JS y cierre coordinado del candidato. Mantener sin cambios el ZIP/carpeta actualmente usado hasta que el usuario autorice sustituirlo.
+El usuario cerró manualmente DCC 0.1.1 y autorizó temporalmente `5191`. Antes de probar, no había proceso `DeveloperControlCenter.Launcher` y el puerto estaba libre. Se revalidó el hash del ZIP; coincidió con el valor esperado. `main` y `develop` permanecieron intactas.
+
+### Suite y regresiones GitHub
+
+- `dotnet test DeveloperControlCenter.sln -c Release`: **153/153 aprobadas**, cero fallidas y cero omitidas (41 unitarias, 109 integración, 3 launcher).
+- Se ejecutaron además las regresiones directamente: `PartialRepositoryFailurePreservesPreviousSuccessfulSyncTimestampAndCache` y `MissingCredentialOnSyncMarksInstallationInvalidAndRetainsStaleCache`: **2/2 aprobadas**.
+- La suite incluyó `Production_launcher_host_serves_health_on_loopback` y terminó liberando `5191`.
+
+### Ejecución aislada del ZIP
+
+- Extracción: `%TEMP%\DCC-REL02A3-Portable-befea08ccbb54b24af162cbc155b22cf\package`.
+- SQLite explícita: `%TEMP%\DCC-REL02A3-Portable-befea08ccbb54b24af162cbc155b22cf\data\rel-02a3-test.db`, con `Database__Profile=Personal` y `Database__PersonalPath` explícito. La ruta canónica se comprobó bajo `%TEMP%` y distinta de `%LOCALAPPDATA%\DeveloperControlCenter\personal.db` antes de iniciar y al reiniciar.
+- No se cargó configuración GitHub en la base temporal, no se consultó Credential Manager ni se hizo ninguna petición externa.
+- Primera ejecución: launcher PID 67280 y listener en `127.0.0.1:5191` con el mismo PID. Desde otro proceso: `/health` HTTP 200 (`{"status":"Healthy"}`), `/` HTTP 200, asset `/assets/index-DfeRf0Xi.js` HTTP 200 y `/api/projects/` HTTP 200 con lista vacía.
+- Se creó un solo proyecto sintético. ID: `e087850f-2f8e-4f17-94fe-305960b8a34d`.
+- El usuario eligió **Salir**. El host liberó el puerto y el proceso terminó; luego fue posible reiniciar el mismo EXE con la misma base. El reinicio produjo un nuevo listener loopback (PID 58136).
+- Segunda ejecución: `/health`, `/`, el mismo asset JS y `/api/projects/` devolvieron HTTP 200. La API recuperó el ID sintético exacto, con un solo proyecto y sin duplicados.
+- El usuario volvió a elegir **Salir**. Se confirmó que el PID 58136 terminó y que el puerto 5191 quedó libre.
+
+### Persistencia, lock e integridad después del cierre final
+
+Consultas de solo lectura ejecutadas después del cierre, exclusivamente sobre la SQLite bajo `%TEMP%`:
+
+| Comprobación | Resultado |
+|---|---|
+| `PRAGMA integrity_check` | `ok` |
+| `PRAGMA foreign_key_check` | 0 filas |
+| `SELECT COUNT(*) FROM __EFMigrationsHistory` | 14 |
+| Tabla `Projects` | Presente |
+| Filas en `Projects` | 1 |
+| ID leído mediante `Microsoft.Data.Sqlite.GetGuid` | `e087850f-2f8e-4f17-94fe-305960b8a34d`, coincide |
+| Lock exclusivo de esa ruta | Adquisición satisfactoria después del cierre |
+| Listener/proceso después del cierre final | Ninguno |
+
+Los sidecars `-wal` y `-shm` seguían presentes después del cierre. No se borraron; la integridad y las claves foráneas se validaron con la base cerrada y en modo ReadOnly.
+
+### Auditoría NuGet reintentada
+
+`dotnet list DeveloperControlCenter.sln package --vulnerable --include-transitive` completó usando `https://api.nuget.org/v3/index.json` y la fuente local configurada. No reportó paquetes vulnerables en ninguno de los ocho proyectos. El aviso `NU1900` apareció durante el restore/publish anterior cuando no se pudo obtener el índice; no apareció en este reintento de auditoría. La auditoría no modifica el ZIP ni sus dependencias.
+
+### Dictamen
+
+**APTO PARA CERTIFICACIÓN.** El ZIP exacto 0.1.2 pasó la suite .NET, las regresiones GitHub y las pruebas HTTP/persistencia del launcher con una SQLite temporal aislada. El ZIP 0.1.1 y la instalación Personal permanecen intactos. Este dictamen habilita la siguiente certificación controlada; no autoriza sustituir la instalación Personal ni implica que se hayan ejecutado consultas reales a GitHub desde el perfil temporal.

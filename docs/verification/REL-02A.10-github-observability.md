@@ -4,7 +4,7 @@
 - **Base:** `bb18df985e64a03cd02f1b928583bc7ce850d602`
 - **Fecha:** 2026-11-24
 - **Alcance:** instrumentación, historial local de sync y diagnósticos React. No se ejecutó sync real.
-- **Dictamen:** PARCIAL (observabilidad técnica implementada y simulada; React Doctor pendiente por DNS; sin certificación real, fuera del alcance).
+- **Dictamen:** COMPLETO para REL-02A.10. La validación auxiliar React Doctor quedó pendiente por DNS; la certificación real está explícitamente fuera del alcance.
 
 ## Cambios
 

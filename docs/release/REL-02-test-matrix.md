@@ -86,3 +86,18 @@ Estos resultados describen la única instalación configurada y autorizada en la
 | S-A06 | APROBADO POR CÓDIGO + OPERACIÓN REAL | Sync usa GET para recursos GitHub y POST solo para emitir el token de instalación; no existen métodos remotos PUT/PATCH/DELETE en el cliente. No se hicieron cambios remotos. |
 
 **Resultado global REL-02A.5: PARCIAL.** La autenticación y sincronización real del repositorio público funcionan; repositorio privado, PR/reviews, CI con resultados, paginación real, exactitud de permisos instalados y recuperación tras caída real siguen sin evidencia. La comprobación visual del navegador tampoco se confirmó; las rutas y el asset React sí respondieron HTTP 200.
+
+## Resultados REL-02A.6 — 2026-11-24
+
+Se comprobó el launcher 0.1.2 activo y se ejecutó Test Access. Como el conector conserva el token de instalación en memoria hasta cinco minutos antes de expirar, se cerró la instancia y se reinició para descartar un token anterior. Test Access con el proceso nuevo volvió a devolver un repositorio público y ningún privado. El usuario también confirmó visualmente que la pantalla muestra solo el público. Una snapshot SQLite en memoria confirmó integridad `ok`, 0 FK y 14 migraciones. No se ejecutó otra sincronización ni se consultó un destino fuera de la lista autorizada.
+
+| Capacidad | Estado REL-02A.6 | Evidencia |
+|---|---|---|
+| Instancia 0.1.2 y `/health` | APROBADO REAL | PID 19576 cerrado manualmente; nuevo PID 56864 en loopback y HTTP 200. |
+| Test Access / credencial | APROBADO REAL | En proceso nuevo: `Connected`, una instalación, un repositorio; 12.29 s. No se mostró la credencial. |
+| Repositorio privado autorizado | NO VERIFICADO | Con token nuevo, la lista aún contiene 1 repositorio público y 0 privados. No puede determinarse si falta seleccionarlo en esta instalación o si DCC tiene otra instalación configurada. |
+| Sync privada, ramas, commits, PR/reviews y CI | NO VERIFICADO | No se ejecutó Sync porque el repositorio privado no aparecía en la lista autorizada. No se inventaron datos ni se consultaron repositorios fuera de esa lista. |
+| Permisos efectivos | NO VERIFICADO | DCC no expone en su vista local el detalle de permisos concedidos. No se modificaron permisos ni se usó un endpoint adicional fuera del flujo implementado. |
+| Idempotencia, cache y persistencia | APROBADO previamente en REL-02A.5 | No se repitieron: dos syncs reales y recuperación de caché tras reinicio ya quedaron documentados. A.6 confirmó `Connected`, una caché pública y ninguna privada; la snapshot posterior a Test Access validó SQLite (`ok`, 0 FK, 14 migraciones). |
+
+**Dictamen consolidado REL-02A: PARCIAL.** La autenticación, lectura/sincronización pública, idempotencia y persistencia continúan aprobadas. Tras reiniciar y obtener un token nuevo, Test Access sigue sin listar el privado. El usuario confirmó visualmente que DCC muestra solo el repositorio público. A.5 mantiene como no verificadas PR/reviews/CI reales, paginación real y permisos efectivos.

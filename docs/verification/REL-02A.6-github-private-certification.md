@@ -49,4 +49,4 @@ El conector local conserva el token de instalación en memoria; el token solo se
 
 La suite GitHub automatizada de A.5 continúa como evidencia separada (19/19 aprobadas; dos regresiones 2/2). No se repitieron en A.6. No se inició REL-02B.
 
-DCC permaneció activo después de la comprobación (PID 56864, listener loopback). La primera instancia se cerró manualmente; el proceso actual no se terminó por la fuerza.
+La primera instancia (PID 19576) se cerró manualmente. Tras las consultas, se confirmó activo el PID 56864 en loopback. En la verificación final ese PID y el listener ya no aparecían, pero el log no contiene un `shutdown-complete` posterior al último `ready`; por ello el modo de cierre final queda sin verificar. No se usó terminación forzada.

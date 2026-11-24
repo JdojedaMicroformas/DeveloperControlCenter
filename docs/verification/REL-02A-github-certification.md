@@ -127,3 +127,28 @@ REL-02A queda **PARCIAL**: la cobertura automatizada de protocolo, errores, cach
 ### Dictamen REL-02A.1
 
 **PARCIAL — bloqueado para certificación real completa.** La auditoría de configuración y permisos se completó sin exponer secretos. No se ejecutó autenticación ni lectura real en esta sesión porque el perfil Windows no tiene destino de credencial GitHub App y no hay repositorio privado de prueba identificado como autorizado. Los resultados automatizados y la certificación real previa limitada a un repositorio público se mantienen diferenciados; no se presentan como evidencia de acceso privado. REL-02B no se inició.
+
+## REL-02A.2 — Intento de certificación con configuración existente
+
+### Inspección segura
+
+- Rama `feature/REL-02-integrations-certification`; HEAD inicial `7fb3fde3482900a183c40d45efa1a1f762a7abe2`. El árbol estaba limpio al comenzar esta sesión.
+- No se encontró un proceso `DeveloperControlCenter` ni listener en el puerto local `5191`. `GET /health` no estuvo disponible.
+- La consulta de procesos mediante CIM fue denegada por el entorno; no se obtuvo ruta ejecutable ni configuración de proceso. Por ello no se pudo determinar si la conexión que el usuario configuró usa perfil Personal o una base temporal.
+- No se abrió ni consultó ninguna base SQLite, no se accedió a Credential Manager en esta fase y no se llamó a GitHub.
+
+### Estado REL-02A.2
+
+**BLOQUEADO — instancia local no disponible y perfil sin determinar.** No hay evidencia nueva de autenticación, repositorios, PR, revisiones, CI, sincronización o caché real. Esto no indica un fallo del conector ni invalida la certificación pública parcial histórica. Para continuar, iniciar DCC y confirmar si está usando `%LOCALAPPDATA%\DeveloperControlCenter\personal.db` o una SQLite temporal. Si usa Personal, hace falta autorización explícita para operar desde la UI local en el alcance de solo lectura/sincronización descrito abajo; no se inspeccionará directamente el archivo.
+
+### Límites de autorización para continuar
+
+Con la instancia activa y el perfil identificado, el usuario debe autorizar expresamente las operaciones desde DCC: consultar el estado de la conexión, ejecutar **Test access**, ejecutar una sincronización de lectura, abrir caché de repositorios/PR/reviews/checks/workflows y comprobar recuperación offline. La sincronización puede actualizar la caché local. No se crearán ni modificarán recursos remotos, permisos, configuración de App, PR, issues ni workflows. Debe confirmarse además que la instalación de GitHub App autoriza al menos un repositorio privado de prueba; no es necesario incluir su nombre en el informe.
+
+### Reintento después de autorización del usuario
+
+El usuario confirmó autorización para consultar estado, ejecutar **Test access**, sincronizar en modo de lectura y revisar caché/recuperación offline sobre la base Personal, sin abrir el archivo SQLite directamente ni modificar GitHub. Al reintentar, la terminal de esta sesión no encontró listener en `127.0.0.1:5191` y la enumeración de ventanas de Computer Use no mostró DCC ni una pestaña local correspondiente. No se inició otra instancia para evitar riesgo de selección de perfil o competencia por el lock. No se realizó ninguna petición local o remota y no cambió la caché.
+
+**Estado tras autorización: BLOQUEADO POR INSTANCIA NO ACCESIBLE DESDE ESTA SESIÓN.** La autorización sí está concedida; falta que el DCC que contiene la conexión quede visible/accesible en el contexto de herramientas de esta sesión para ejecutar y observar las operaciones delimitadas. No se interpreta este bloqueo como error de autenticación o del conector.
+
+El usuario posteriormente aportó evidencia manual desde PowerShell normal de Windows de que el launcher portable 0.1.1 sí está activo: PID `38212` posee el listener `127.0.0.1:5191`; `/health` respondió HTTP 200 con `{"status":"Healthy"}`. Esta evidencia confirma disponibilidad del runtime, pero no incluye resultados de GitHub ni hace visible esa instancia a las herramientas aisladas de esta sesión. No se intentó iniciar un segundo host.

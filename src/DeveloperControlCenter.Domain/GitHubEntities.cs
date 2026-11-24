@@ -12,6 +12,8 @@ public sealed class RepositoryRemote
 
 public enum GitHubConnectionState { NotTested, Connected, InvalidCredentials, InsufficientPermissions, Offline, RateLimited, Error }
 public enum GitHubAssociationState { Suggested, Confirmed, Dismissed }
+public enum GitHubSyncRunState { Running, Succeeded, PartialSuccess, Failed, Cancelled }
+public enum GitHubSyncErrorCategory { AuthenticationFailed, PermissionDenied, PrimaryRateLimit, SecondaryRateLimit, NotFoundOrInaccessible, EmptyRepository, ValidationError, RemoteServiceError, NetworkError, Timeout, Cancelled, PersistenceError, Unknown }
 
 public sealed class GitHubInstallation
 {
@@ -74,6 +76,49 @@ public sealed class GitHubItem
     public DateTimeOffset? RemoteUpdatedAtUtc { get; set; }
     public DateTimeOffset SyncedAtUtc { get; set; }
     public bool IsStale { get; set; }
+}
+
+public sealed class GitHubSyncRun
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid InstallationId { get; set; }
+    public GitHubInstallation? Installation { get; set; }
+    public required string CorrelationId { get; set; }
+    public DateTimeOffset StartedAtUtc { get; set; }
+    public DateTimeOffset? CompletedAtUtc { get; set; }
+    public long? DurationMilliseconds { get; set; }
+    public GitHubSyncRunState State { get; set; } = GitHubSyncRunState.Running;
+    public int RepositoriesDiscovered { get; set; }
+    public int RepositoriesSucceeded { get; set; }
+    public int RepositoriesFailed { get; set; }
+    public int ItemsProcessed { get; set; }
+    public int HttpRequestCount { get; set; }
+    public string? SafeMessage { get; set; }
+    public ICollection<GitHubSyncOperationResult> Operations { get; set; } = new List<GitHubSyncOperationResult>();
+}
+
+public sealed class GitHubSyncOperationResult
+{
+    public long Id { get; set; }
+    public Guid RunId { get; set; }
+    public GitHubSyncRun? Run { get; set; }
+    public long? GitHubRepositoryId { get; set; }
+    public required string Operation { get; set; }
+    public required string HttpMethod { get; set; }
+    public int RequestCount { get; set; }
+    public int RetryCount { get; set; }
+    public long DurationMilliseconds { get; set; }
+    public string Result { get; set; } = "Succeeded";
+    public int? HttpStatusCode { get; set; }
+    public GitHubSyncErrorCategory? ErrorCategory { get; set; }
+    public string? SafeMessage { get; set; }
+    public string? GitHubRequestId { get; set; }
+    public long? RateLimitLimit { get; set; }
+    public long? RateLimitRemaining { get; set; }
+    public DateTimeOffset? RateLimitResetAtUtc { get; set; }
+    public long? RateLimitUsed { get; set; }
+    public string? RateLimitResource { get; set; }
+    public int? RetryAfterSeconds { get; set; }
 }
 
 public sealed class GitHubJiraAssociation

@@ -47,10 +47,64 @@ public sealed class GitHubApiTests
             Assert.True(result.RootElement.GetProperty("isStale").GetBoolean());
 
             Assert.Equal(successfulAt, await GetLastSuccessfulSyncAsync(client, id));
+            using var runs = System.Text.Json.JsonDocument.Parse(await (await client.GetAsync($"/api/github/installations/{id}/sync-runs")).Content.ReadAsStringAsync());
+            var failedRun = runs.RootElement.EnumerateArray().First();
+            Assert.Equal("PartialSuccess", failedRun.GetProperty("state").GetString());
+            Assert.Equal(1, failedRun.GetProperty("repositoriesFailed").GetInt32());
+            Assert.True(failedRun.GetProperty("httpRequestCount").GetInt32() > 0);
+            var runId = failedRun.GetProperty("id").GetGuid();
+            var diagnosticResponse = await (await client.GetAsync($"/api/github/sync-runs/{runId}/operations?category=NetworkError")).Content.ReadAsStringAsync();
+            Assert.DoesNotContain("private-response-secret", diagnosticResponse, StringComparison.Ordinal);
+            Assert.DoesNotContain("ghp_", diagnosticResponse, StringComparison.Ordinal);
+            using var diagnosticPage = System.Text.Json.JsonDocument.Parse(diagnosticResponse);
+            Assert.True(diagnosticPage.RootElement.GetProperty("totalCount").GetInt32() > 0);
+            Assert.Equal("GetRepositoryItems", diagnosticPage.RootElement.GetProperty("items")[0].GetProperty("operation").GetString());
+            Assert.Equal("octo/private-renamed", diagnosticPage.RootElement.GetProperty("items")[0].GetProperty("repositoryName").GetString());
             using var repositories = System.Text.Json.JsonDocument.Parse(await (await client.GetAsync("/api/github/repositories")).Content.ReadAsStringAsync());
             Assert.Single(repositories.RootElement.EnumerateArray());
             Assert.True(repositories.RootElement[0].GetProperty("isStale").GetBoolean());
             Assert.NotEmpty(repositories.RootElement[0].GetProperty("items").EnumerateArray());
+        }
+        finally { Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); if (Directory.Exists(directory)) Directory.Delete(directory, true); }
+    }
+
+    [Fact]
+    public async Task ScaleSimulationIdentifiesEightFailuresAmong276AndPreservesOtherCaches()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"dcc-github-scale-{Guid.NewGuid():N}"); Directory.CreateDirectory(directory);
+        var fakeRemote = new FakeRemote { RepositoryCount = 276 };
+        try
+        {
+            using var factory = new GitHubApiFactory(Path.Combine(directory, "api.db"), fakeRemote);
+            using var client = factory.CreateClient();
+            using var rsa = RSA.Create(2048);
+            var created = await client.PostAsJsonAsync("/api/github/installations", new GitHubInstallationInput("Scale test", 1, 2, rsa.ExportRSAPrivateKeyPem()));
+            created.EnsureSuccessStatusCode();
+            using var createdJson = System.Text.Json.JsonDocument.Parse(await created.Content.ReadAsStringAsync());
+            var installationId = createdJson.RootElement.GetProperty("id").GetGuid();
+
+            (await client.PostAsync($"/api/github/installations/{installationId}/sync", null)).EnsureSuccessStatusCode();
+            fakeRemote.FailRepositoryIds = Enumerable.Range(0, 8).Select(index => 10_000L + index).ToHashSet();
+            (await client.PostAsync($"/api/github/installations/{installationId}/sync", null)).EnsureSuccessStatusCode();
+
+            using var runs = System.Text.Json.JsonDocument.Parse(await (await client.GetAsync($"/api/github/installations/{installationId}/sync-runs?page=1&pageSize=10")).Content.ReadAsStringAsync());
+            var failedRun = runs.RootElement[0];
+            Assert.Equal("PartialSuccess", failedRun.GetProperty("state").GetString());
+            Assert.Equal(276, failedRun.GetProperty("repositoriesDiscovered").GetInt32());
+            Assert.Equal(268, failedRun.GetProperty("repositoriesSucceeded").GetInt32());
+            Assert.Equal(8, failedRun.GetProperty("repositoriesFailed").GetInt32());
+
+            using var failures = System.Text.Json.JsonDocument.Parse(await (await client.GetAsync($"/api/github/sync-runs/{failedRun.GetProperty("id").GetGuid()}/operations?category=NetworkError&pageSize=100")).Content.ReadAsStringAsync());
+            Assert.Equal(8, failures.RootElement.GetProperty("totalCount").GetInt32());
+            Assert.Equal(8, failures.RootElement.GetProperty("items").GetArrayLength());
+            Assert.Equal(8, failures.RootElement.GetProperty("items").EnumerateArray().Select(item => item.GetProperty("gitHubRepositoryId").GetInt64()).Distinct().Count());
+
+            using var cached = System.Text.Json.JsonDocument.Parse(await (await client.GetAsync("/api/github/repositories")).Content.ReadAsStringAsync());
+            var cachedRepositories = cached.RootElement.EnumerateArray().ToArray();
+            Assert.Equal(276, cachedRepositories.Length);
+            Assert.Equal(8, cachedRepositories.Count(item => item.GetProperty("isStale").GetBoolean()));
+            Assert.Equal(268, cachedRepositories.Count(item => !item.GetProperty("isStale").GetBoolean()));
+            Assert.All(cachedRepositories, repository => Assert.NotEmpty(repository.GetProperty("items").EnumerateArray()));
         }
         finally { Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); if (Directory.Exists(directory)) Directory.Delete(directory, true); }
     }
@@ -183,18 +237,31 @@ public sealed class GitHubApiTests
 
     private sealed class FakeRemote : IGitHubRemoteClientFactory, IGitHubRemoteClient
     {
+        private Action<GitHubHttpAttempt>? _diagnostics;
         public bool IsOffline { get; set; }
         public bool FailRepositoryItems { get; set; }
-        public IGitHubRemoteClient Create(long appId, long installationId, string privateKeyPem) => this;
-        public Task<IReadOnlyList<RemoteGitHubRepository>> GetInstallationRepositoriesAsync(CancellationToken cancellationToken) => IsOffline
-            ? throw new GitHubRemoteException(GitHubConnectionState.Offline, "simulated offline")
-            : Task.FromResult<IReadOnlyList<RemoteGitHubRepository>>([new RemoteGitHubRepository(44, "octo", "private-renamed", "octo/private-renamed", true, "main", DateTimeOffset.UtcNow)]);
-        public Task<IReadOnlyList<RemoteGitHubItem>> GetRepositoryItemsAsync(string owner, string repository, CancellationToken cancellationToken) => IsOffline || FailRepositoryItems
-            ? throw new GitHubRemoteException(GitHubConnectionState.Offline, "simulated offline")
+        public int RepositoryCount { get; set; } = 1;
+        public HashSet<long> FailRepositoryIds { get; set; } = [];
+        public IGitHubRemoteClient Create(long appId, long installationId, string privateKeyPem, Action<GitHubHttpAttempt>? diagnostics = null, string? correlationId = null) { _diagnostics = diagnostics; return this; }
+        public Task<IReadOnlyList<RemoteGitHubRepository>> GetInstallationRepositoriesAsync(CancellationToken cancellationToken)
+        {
+            _diagnostics?.Invoke(new("ListInstallationRepositories", null, "GET", IsOffline ? null : 200, 3, 1, IsOffline ? "Failed" : "Succeeded", IsOffline ? GitHubSyncErrorCategory.NetworkError : null, IsOffline ? "No se pudo establecer conexión con GitHub." : null, "test-request-1", null, null, null, null, null, null));
+            return IsOffline ? throw new GitHubRemoteException(GitHubConnectionState.Offline, "simulated offline", category: GitHubSyncErrorCategory.NetworkError, operation: "ListInstallationRepositories")
+                : Task.FromResult<IReadOnlyList<RemoteGitHubRepository>>(RepositoryCount == 1
+                    ? [new RemoteGitHubRepository(44, "octo", "private-renamed", "octo/private-renamed", true, "main", DateTimeOffset.UtcNow)]
+                    : Enumerable.Range(0, RepositoryCount).Select(index => new RemoteGitHubRepository(10_000 + index, "octo", $"repo-{index:000}", $"octo/repo-{index:000}", true, "main", DateTimeOffset.UtcNow)).ToArray());
+        }
+        public Task<IReadOnlyList<RemoteGitHubItem>> GetRepositoryItemsAsync(string owner, string repository, CancellationToken cancellationToken, long? gitHubRepositoryId = null)
+        {
+            var shouldFail = IsOffline || FailRepositoryItems || (gitHubRepositoryId is { } id && FailRepositoryIds.Contains(id));
+            _diagnostics?.Invoke(new("GetRepositoryItems", gitHubRepositoryId, "GET", shouldFail ? null : 200, 3, 1, shouldFail ? "Failed" : "Succeeded", shouldFail ? GitHubSyncErrorCategory.NetworkError : null, shouldFail ? "No se pudo establecer conexión con GitHub." : null, "test-request-2", null, null, null, null, null, null));
+            return shouldFail
+            ? throw new GitHubRemoteException(GitHubConnectionState.Offline, "simulated offline", category: GitHubSyncErrorCategory.NetworkError, operation: "GetRepositoryItems")
             : Task.FromResult<IReadOnlyList<RemoteGitHubItem>>([
                 new RemoteGitHubItem(GitHubItemKind.WorkflowRun, "99", "CI token=ghp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "in_progress", "abc", "main", "https://github.com/octo/private-renamed/actions/runs/99", DateTimeOffset.UtcNow),
                 new RemoteGitHubItem(GitHubItemKind.Branch, "ABC-123-feature", "ABC-123-feature", null, "abc", "ABC-123-feature", null, DateTimeOffset.UtcNow),
                 new RemoteGitHubItem(GitHubItemKind.PullRequest, "100", "ABC-123: implement", "open", "abc", "ABC-123-feature", null, DateTimeOffset.UtcNow)]);
+        }
     }
 
     private sealed class TestClock(DateTimeOffset now) : TimeProvider

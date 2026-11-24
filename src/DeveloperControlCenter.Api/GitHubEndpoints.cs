@@ -35,6 +35,23 @@ public static class GitHubEndpoints
             catch (KeyNotFoundException) { return Results.NotFound(); }
             catch (GitHubRemoteException ex) { return Error(ex); }
         });
+        github.MapGet("/installations/{id:guid}/sync-runs", async (Guid id, int? page, int? pageSize, IGitHubApplicationService service, CancellationToken ct) =>
+            Results.Ok(await service.GetSyncRunsAsync(id, page ?? 1, pageSize ?? 20, ct)));
+        github.MapGet("/installations/{id:guid}/sync-diagnostics/summary", async (Guid id, IGitHubApplicationService service, CancellationToken ct) =>
+        {
+            var summary = await service.GetSyncDiagnosticsSummaryAsync(id, ct);
+            return summary is null ? Results.NotFound() : Results.Ok(summary);
+        });
+        github.MapGet("/sync-runs/{runId:guid}", async (Guid runId, IGitHubApplicationService service, CancellationToken ct) =>
+        {
+            var run = await service.GetSyncRunAsync(runId, ct);
+            return run is null ? Results.NotFound() : Results.Ok(run);
+        });
+        github.MapGet("/sync-runs/{runId:guid}/operations", async (Guid runId, int? page, int? pageSize, string? category, IGitHubApplicationService service, CancellationToken ct) =>
+        {
+            var operations = await service.GetSyncRunOperationsAsync(runId, page ?? 1, pageSize ?? 50, category, ct);
+            return operations is null ? Results.NotFound() : Results.Ok(operations);
+        });
         github.MapGet("/repositories", async (string? search, Guid? localRepositoryId, GitHubItemKind? kind, IGitHubApplicationService service, CancellationToken ct, bool includeStale = true) =>
             Results.Ok(await service.GetRepositoriesAsync(new GitHubRepositoryFilter(search, localRepositoryId, kind, includeStale), ct)));
         github.MapPut("/repositories/{githubId:long}/local-links/{localRepositoryId:guid}", async (long githubId, Guid localRepositoryId, bool remove, IGitHubApplicationService service, CancellationToken ct) =>

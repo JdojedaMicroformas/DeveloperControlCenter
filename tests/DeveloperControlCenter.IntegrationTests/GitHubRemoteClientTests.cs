@@ -107,6 +107,27 @@ public sealed class GitHubRemoteClientTests
     }
 
     [Fact]
+    public async Task DiagnosticsCountEveryAttemptAndCaptureAllowedHeadersWithoutSecrets()
+    {
+        using var rsa = RSA.Create(2048);
+        var clock = new TestClock(DateTimeOffset.UtcNow);
+        var handler = new RecordingHandler(clock) { RateLimitNextRepositoryRequest = true };
+        var attempts = new List<GitHubHttpAttempt>();
+        var client = new GitHubRemoteClientFactory(clock, new HandlerFactory(handler)).Create(1234, 5678, rsa.ExportRSAPrivateKeyPem(), attempts.Add, "correlation-safe-id");
+
+        _ = await client.GetInstallationRepositoriesAsync(CancellationToken.None);
+
+        Assert.Equal(handler.Requests.Count, attempts.Count);
+        Assert.Equal(4, attempts.Count); // token exchange, rate-limited page attempt, and two successful pages
+        Assert.All(attempts, attempt => Assert.Equal("correlation-safe-id", attempt.CorrelationId));
+        var limited = Assert.Single(attempts, attempt => attempt.HttpStatusCode == 429);
+        Assert.Equal("Retried", limited.Result);
+        Assert.Equal(GitHubSyncErrorCategory.PrimaryRateLimit, limited.ErrorCategory);
+        Assert.Equal("request-test-id", attempts.First(attempt => attempt.HttpMethod == "GET").GitHubRequestId);
+        Assert.All(attempts, attempt => Assert.DoesNotContain("ghs_simulated", attempt.SafeMessage ?? string.Empty, StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task PersistentRateLimitStopsAfterThreeAttempts()
     {
         using var rsa = RSA.Create(2048);
@@ -275,7 +296,13 @@ public sealed class GitHubRemoteClientTests
             return Task.FromResult(Json(HttpStatusCode.OK, "[]"));
         }
 
-        private static HttpResponseMessage Json(HttpStatusCode status, string body) => new(status) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
+        private static HttpResponseMessage Json(HttpStatusCode status, string body)
+        {
+            var response = new HttpResponseMessage(status) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
+            response.Headers.Add("X-GitHub-Request-Id", "request-test-id");
+            response.Headers.Add("X-RateLimit-Limit", "5000");
+            return response;
+        }
     }
 
     private sealed record RecordedRequest(HttpMethod Method, string Path, string? Authorization);

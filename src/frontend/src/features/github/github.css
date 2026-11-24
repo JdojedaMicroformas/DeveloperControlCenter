@@ -50,5 +50,26 @@
 .gh-item a { color: #aaa5f3; text-align: right; }
 .github-message { position: fixed; right: 24px; bottom: 24px; max-width: 440px; z-index: 5; padding: 12px 16px; border: 1px solid #3a684e; border-radius: 9px; background: #193326; color: #c1eed1; box-shadow: 0 8px 30px #0008; }
 .github-message.error { border-color: #703b49; background: #3d2029; color: #ffd0d3; }
+.gh-diagnostics { margin-bottom: 14px; padding: 20px; }
+.gh-diagnostics .panel-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.gh-diagnostics .panel-heading > button, .gh-pagination button { border: 1px solid #414154; border-radius: 8px; background: #242435; color: #eeeeF7; padding: 7px 10px; cursor: pointer; }
+.gh-diagnostic-summary { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0; }
+.gh-diagnostic-summary span { padding: 5px 9px; border-radius: 20px; background: #252536; color: #c6c6d4; font-size: 11px; }
+.gh-run-list { display: grid; gap: 6px; }
+.gh-run { display: flex; flex-wrap: wrap; gap: 10px 18px; justify-content: space-between; width: 100%; padding: 10px; border: 1px solid #343447; border-radius: 8px; background: #13131d; color: #c8c8d4; text-align: left; cursor: pointer; font-size: 11px; }
+.gh-run.active { border-color: #8078e9; }
+.gh-run b { color: #c2bdff; }
+.gh-operation-panel { margin-top: 18px; border-top: 1px solid #343444; padding-top: 14px; }
+.gh-operation-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 10px; }
+.gh-operation-heading h3 { margin: 0; font-size: 14px; }
+.gh-operation-heading label { display: flex; align-items: center; gap: 8px; color: #a4a4b5; font-size: 11px; }
+.gh-operation-heading select { border: 1px solid #343447; border-radius: 7px; padding: 6px; background: #101019; color: #eeeeF7; }
+.gh-operation { display: grid; grid-template-columns: minmax(150px, 1fr) minmax(240px, 1fr); gap: 6px 14px; padding: 10px; margin-top: 7px; border: 1px solid #30303f; border-radius: 8px; background: #15151f; font-size: 11px; }
+.gh-operation > div { display: grid; gap: 4px; }
+.gh-operation span, .gh-operation small { color: #9b9bac; overflow-wrap: anywhere; }
+.gh-operation > div:nth-child(2) b { color: #f2c879; }
+.gh-operation p { grid-column: 1 / -1; margin: 2px 0; color: #c3c3d0; }
+.gh-pagination { display: flex; align-items: center; justify-content: center; gap: 12px; padding-top: 12px; color: #aaaaba; font-size: 11px; }
+@media (max-width: 600px) { .gh-operation-heading, .gh-run { align-items: flex-start; flex-direction: column; } .gh-operation { grid-template-columns: 1fr; } }
 @media (max-width: 960px) { .github-grid { grid-template-columns: 1fr; } }
 @media (max-width: 600px) { .github-page { padding: 26px 16px; } .gh-item { grid-template-columns: 65px minmax(0, 1fr) 66px; } .gh-item a { display: none; } .gh-link-row { flex-wrap: wrap; } .gh-link-row select { flex-basis: 100%; } }

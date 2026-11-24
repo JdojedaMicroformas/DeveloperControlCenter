@@ -30,7 +30,7 @@ public sealed class SqliteSafeStartupTests
         using var reacquired = SqliteDatabaseLock.Acquire(location);
 
         await using var context = CreateContext(location.AbsolutePath);
-        Assert.Equal(14, (await context.Database.GetAppliedMigrationsAsync()).Count());
+        Assert.Equal(15, (await context.Database.GetAppliedMigrationsAsync()).Count());
     }
 
     [Fact]
@@ -134,7 +134,7 @@ public sealed class SqliteSafeStartupTests
         await service.StopAsync(CancellationToken.None);
         await using var migrated = CreateContext(location.AbsolutePath);
         Assert.Equal("preserve-me", (await migrated.Projects.SingleAsync()).Name);
-        Assert.Equal(14, (await migrated.Database.GetAppliedMigrationsAsync()).Count());
+        Assert.Equal(15, (await migrated.Database.GetAppliedMigrationsAsync()).Count());
     }
 
     [Fact]
@@ -196,7 +196,7 @@ public sealed class SqliteSafeStartupTests
         await Assert.ThrowsAsync<InvalidOperationException>(() => StartServiceAsync(CreateService(location, new ThrowAtFault(point))));
 
         var wasPromoted = point == SqliteStartupFaultPoint.AfterFileReplace;
-        Assert.Equal(wasPromoted ? 14 : 2, await ValidateAndReadMigrationCountAsync(location.AbsolutePath, expectedProject: "fixture-project"));
+        Assert.Equal(wasPromoted ? 15 : 2, await ValidateAndReadMigrationCountAsync(location.AbsolutePath, expectedProject: "fixture-project"));
         if (wasPromoted)
             Assert.NotEqual(originalHash, SHA256.HashData(await File.ReadAllBytesAsync(location.AbsolutePath)));
         else
@@ -211,7 +211,7 @@ public sealed class SqliteSafeStartupTests
         Assert.Equal(point is SqliteStartupFaultPoint.DuringMigration or SqliteStartupFaultPoint.AfterStagingValidation or SqliteStartupFaultPoint.BeforeFileReplace ? 1 : 0, staging.Length);
         if (staging.Length == 1)
         {
-            int? expectedStageMigrations = point == SqliteStartupFaultPoint.DuringMigration ? null : 14;
+            int? expectedStageMigrations = point == SqliteStartupFaultPoint.DuringMigration ? null : 15;
             await ValidateAndReadMigrationCountAsync(staging[0], expectedProject: "fixture-project", expectedCount: expectedStageMigrations);
         }
 
@@ -223,7 +223,7 @@ public sealed class SqliteSafeStartupTests
             health.EnsureSuccessStatusCode();
             Assert.Contains("Healthy", await health.Content.ReadAsStringAsync(), StringComparison.Ordinal);
         }
-        Assert.Equal(14, await ValidateAndReadMigrationCountAsync(location.AbsolutePath, expectedProject: "fixture-project"));
+        Assert.Equal(15, await ValidateAndReadMigrationCountAsync(location.AbsolutePath, expectedProject: "fixture-project"));
         if (wasPromoted) Assert.Equal(backupCountBeforeRestart, Directory.GetFiles(temp.Path, "*.backup-*.db").Length);
     }
 
@@ -253,7 +253,7 @@ public sealed class SqliteSafeStartupTests
         }
 
         var wasPromoted = point == SqliteStartupFaultPoint.AfterFileReplace;
-        Assert.Equal(wasPromoted ? 14 : 2, await ValidateAndReadMigrationCountAsync(location.AbsolutePath, expectedProject: "fixture-project"));
+        Assert.Equal(wasPromoted ? 15 : 2, await ValidateAndReadMigrationCountAsync(location.AbsolutePath, expectedProject: "fixture-project"));
         if (wasPromoted)
             Assert.NotEqual(originalHash, SHA256.HashData(await File.ReadAllBytesAsync(location.AbsolutePath)));
         else
@@ -270,14 +270,14 @@ public sealed class SqliteSafeStartupTests
         Assert.Equal(point is SqliteStartupFaultPoint.DuringMigration or SqliteStartupFaultPoint.AfterStagingValidation or SqliteStartupFaultPoint.BeforeFileReplace ? 1 : 0, staging.Length);
         if (staging.Length == 1)
         {
-            int? expectedStageMigrations = point == SqliteStartupFaultPoint.DuringMigration ? null : 14;
+            int? expectedStageMigrations = point == SqliteStartupFaultPoint.DuringMigration ? null : 15;
             await ValidateAndReadMigrationCountAsync(staging[0], expectedProject: "fixture-project", expectedCount: expectedStageMigrations);
         }
 
         var recovery = CreateService(location);
         await StartServiceAsync(recovery);
         await recovery.StopAsync(CancellationToken.None);
-        Assert.Equal(14, await ValidateAndReadMigrationCountAsync(location.AbsolutePath, expectedProject: "fixture-project"));
+        Assert.Equal(15, await ValidateAndReadMigrationCountAsync(location.AbsolutePath, expectedProject: "fixture-project"));
     }
 
     [Fact]
@@ -376,7 +376,7 @@ public sealed class SqliteSafeStartupTests
 
         Assert.Single(Directory.GetFiles(temp.Path, "*.backup-*.db"));
         var independentStaging = Assert.Single(Directory.GetFiles(temp.Path, "*.staging-*.db"));
-        Assert.Equal(14, await ValidateAndReadMigrationCountAsync(independentStaging, expectedProject: "wal-preserved", expectedCount: 14));
+        Assert.Equal(15, await ValidateAndReadMigrationCountAsync(independentStaging, expectedProject: "wal-preserved", expectedCount: 15));
         Assert.True(File.Exists(location.AbsolutePath + "-wal"));
         Assert.True(File.Exists(location.AbsolutePath + "-shm"));
         await using (var check = external.CreateCommand())
@@ -384,7 +384,7 @@ public sealed class SqliteSafeStartupTests
             check.CommandText = "SELECT COUNT(*) FROM Projects WHERE Name='committed-wal-row'";
             Assert.Equal(1L, Convert.ToInt64(await check.ExecuteScalarAsync()));
             check.CommandText = "SELECT COUNT(*) FROM __EFMigrationsHistory";
-            Assert.True(Convert.ToInt64(await check.ExecuteScalarAsync()) < 14);
+            Assert.True(Convert.ToInt64(await check.ExecuteScalarAsync()) < 15);
         }
         await external.DisposeAsync();
         var retry = CreateService(location);

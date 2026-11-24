@@ -51,7 +51,7 @@ El snapshot en memoria y el API local mostraron 0 claves de elemento duplicadas.
 
 Después del segundo sync, el usuario cerró DCC 0.1.2 desde la bandeja. Se comprobó que no quedaran procesos launcher ni listener en 5191; el último evento del log fue `shutdown-complete`. El lock exclusivo de la base pudo adquirirse y liberarse sin forzarlo. Se reinició la misma instalación con la ruta Personal documentada, sin override de entorno. `/health` respondió HTTP 200 desde `127.0.0.1:5191`, propiedad del nuevo PID. El API recuperó dos instalaciones; la corporativa conservó estado `Error`, conteo de 276, caché con 276 repositorios/5,409 elementos y 8 stale; la otra conservó su instalación y conteo de 1 repositorio. No se ejecutó otro sync. Esto confirma recuperación de la caché tras reinicio.
 
-El usuario revisó la pantalla GitHub después de la reapertura y confirmó que coincide con los resultados observados; no se compartieron nombres ni capturas. Codex no controló el navegador directamente. Falta validar integridad/FK final después de esta reapertura y el cierre final del nuevo PID desde la bandeja. El usuario inicialmente no identificó la opción **Salir**; se aclaró que está en el menú contextual del icono de bandeja de Windows y que no debe confundirse con **Remove** en la UI. No se usó terminación forzada.
+El usuario revisó la pantalla GitHub después de la reapertura y confirmó que coincide con los resultados observados; no se compartieron nombres ni capturas. Codex no controló el navegador directamente. Tras el reinicio se creó otra snapshot SQLite en memoria y solo lectura: `integrity_check=ok`, cero filas en `foreign_key_check`, 14 migraciones, 5,413 elementos totales (5,409 corporativos y 4 en la otra instalación) y cero claves duplicadas. DCC permanece activo después de la reapertura, PID 40620 con listener loopback y `/health` 200; no se realizó un cierre adicional porque el ciclo de cierre/reinicio ya se validó y el usuario puede seguir usando la aplicación.
 
 ## Matriz de resultados
 
@@ -71,8 +71,8 @@ El usuario revisó la pantalla GitHub después de la reapertura y confirmó que 
 | Sin escrituras remotas de negocio | Revisión de código y sync real; datos GitHub mediante GET; no se crearon ni modificaron recursos | APROBADA |
 | Interfaz visual y mensajes | Usuario confirmó que la sección GitHub coincide con lo observado; no se compartieron capturas/nombres. Codex no automatizó navegador. | APROBADA MANUAL CON ALCANCE |
 | Rendimiento y rate limit | 28m40.8s/26m06.6s; muestra de memoria 190.8 MB; 429/retry-after exactos no visibles | PARCIAL; sin límite restante ni paginación exacta |
-| Persistencia tras reinicio | Cierre normal confirmado; nueva instancia HTTP 200 recuperó instalaciones y caché (276 repos/5,409 items, 8 stale) | APROBADA por API; integrity/FK final pendiente |
+| Persistencia tras reinicio | Cierre normal confirmado; nueva instancia HTTP 200 recuperó instalaciones y caché (276 repos/5,409 items, 8 stale); snapshot posterior `ok`, 0 FK, 14 migraciones | APROBADA |
 
 ## Siguiente paso
 
-Falta cerrar desde la bandeja el nuevo PID y después verificar liberación de proceso/puerto/lock e integridad/FK final. REL-02A se mantiene PARCIAL por los ocho repositorios stale y los permisos efectivos no expuestos.
+REL-02A se mantiene PARCIAL: los dos syncs devolvieron ocho repositorios stale y la integración no expone detalle de permisos efectivos ni códigos por repositorio fallido. No se ejecutó una tercera sincronización. DCC quedó activo para que el usuario continúe utilizándolo.

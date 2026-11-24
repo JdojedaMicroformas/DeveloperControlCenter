@@ -1,6 +1,6 @@
 # REL-02 — Matriz propuesta de pruebas
 
-**Estado:** planificación solamente; no ejecutada.
+**Estado:** matriz de trabajo; resultados iniciales REL-02A.5 añadidos abajo. Jira permanece pendiente.
 **Rama base:** feature/REL-02-integrations-certification.
 **Nota:** una prueba real solo puede ejecutarse con autorización y credenciales ya configuradas por el usuario en Windows Credential Manager. No copiar secretos a evidencia.
 
@@ -58,3 +58,31 @@
 - **No probar mediante daño deliberado:** no revocar credenciales, cambiar permisos, crear rate limits, modificar proyectos/PR, ni realizar escrituras remotas para generar escenarios.
 - Resultado por prueba: APROBADO AUTOMATIZADO, APROBADO REAL, NO APLICABLE, PENDIENTE o BLOQUEADO. Mantener separados resultados reales y simulados.
 - Evidencia real: fecha UTC, proveedor, tipo de endpoint, código/categoría, páginas/resultados contados y persistencia. Redactar nombres, IDs sensibles y contenido; no guardar headers ni cuerpos completos.
+
+## Resultados REL-02A.5 — 2026-11-24
+
+Estos resultados describen la única instalación configurada y autorizada en la base Personal. No se publican nombres, propietarios ni IDs de repositorio.
+
+| ID | Resultado REL-02A.5 | Evidencia y observaciones |
+|---|---|---|
+| G-A01 | APROBADO REAL | `Test access` autenticó la GitHub App; estado `Connected`, una instalación y un repositorio listado. El flujo de DCC leyó la clave desde Credential Manager, generó JWT y obtuvo token de instalación en memoria. |
+| G-A02 | APROBADO AUTOMATIZADO / NO VERIFICADO REAL | Las pruebas aisladas cubren JWT/clave inválida, renovación, token rechazado y credencial ausente. No se invalidó la credencial real ni se expiró un token real. |
+| G-A03 | NO VERIFICADO | La instalación devolvió un repositorio público y cero privados. No había repositorio privado autorizado en el conjunto visible para probar. |
+| G-A04 | APROBADO AUTOMATIZADO / NO VERIFICADO REAL | Los casos simulados de falta de permisos y errores están cubiertos. En vivo no se provocaron 403/404 ni se consultó un repositorio sin acceso. |
+| G-A05 | APROBADO REAL | La sincronización persistió una rama y tres commits del repositorio autorizado. |
+| G-A06 | NO VERIFICADO | La consulta real de PR no produjo registros; no había PR para comprobar estados ni reviews. No se fabricaron datos remotos. |
+| G-A07 | NO VERIFICADO | La caché no contenía statuses, Check Runs ni Workflow Runs. Los endpoints de checks/statuses se consultaron durante sync, pero no había resultados reales que validar. |
+| G-A08 | APROBADO AUTOMATIZADO / NO VERIFICADO REAL | La suite simulada valida paginación y 429 acotado. En vivo no apareció página siguiente ni rate limit; no se provocó uno. |
+| C-A01 | APROBADO REAL | Dos sincronizaciones: 1 repositorio/4 elementos en ambas; 1 rama y 3 commits; mismos IDs estables y cero duplicados. Duraciones 14.72 s y 3.22 s. |
+| C-A02 | APROBADO AUTOMATIZADO | `PartialRepositoryFailurePreservesPreviousSuccessfulSyncTimestampAndCache` aprobada con remoto falso y SQLite temporal. |
+| C-A03 | PARCIAL | La caché local se leyó tras reiniciar; no se desconectó la red ni se provocó fallo real. REL-02A documenta que no hay TTL de caché configurado. |
+| C-A04 | APROBADO REAL | Cierre normal de la primera instancia, reinicio de 0.1.2 y recuperación de 1 repositorio/4 elementos, estado `Connected`, misma fecha de sync y sin duplicados. |
+| C-A05 | APROBADO REAL / PARCIAL | La segunda sincronización exitosa reconcilió el mismo conjunto. No se probó recuperación real después de una desconexión previa. |
+| S-A01 | APROBADO REAL | La autenticación tuvo éxito con la entrada existente de Credential Manager. Se verificó su presencia sin exportar ni mostrar el valor. |
+| S-A02 | APROBADO REAL | Cero patrones de JWT/PAT/PEM en respuestas locales escaneadas, log de inicio o snapshot SQLite. El DTO y el esquema no contienen campos de credencial; snapshot en memoria. |
+| S-A03 | APROBADO POR CÓDIGO + CONECTIVIDAD REAL | Cliente restringido a HTTPS `api.github.com`, redirecciones HTTP deshabilitadas y URLs siguientes validadas. La consulta real completó correctamente. No se capturó tráfico TLS. |
+| S-A04 | NO VERIFICADO | No se inspeccionó la pantalla de permisos de la App ni se alteraron permisos. El acceso observado fue de lectura al repositorio público. |
+| S-A05 | APROBADO AUTOMATIZADO / NO VERIFICADO REAL | Las pruebas cubren 401/403/429 y retención de caché. Ninguno de esos estados se provocó en la instalación real. |
+| S-A06 | APROBADO POR CÓDIGO + OPERACIÓN REAL | Sync usa GET para recursos GitHub y POST solo para emitir el token de instalación; no existen métodos remotos PUT/PATCH/DELETE en el cliente. No se hicieron cambios remotos. |
+
+**Resultado global REL-02A.5: PARCIAL.** La autenticación y sincronización real del repositorio público funcionan; repositorio privado, PR/reviews, CI con resultados, paginación real, exactitud de permisos instalados y recuperación tras caída real siguen sin evidencia. La comprobación visual del navegador tampoco se confirmó; las rutas y el asset React sí respondieron HTTP 200.

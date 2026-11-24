@@ -75,6 +75,14 @@ try {
         '-p:ContinuousIntegrationBuild=true', '-p:Deterministic=true', "-p:Version=$Version"
     )
 
+    $developmentSettingsPath = Join-Path $packageRoot 'appsettings.Development.json'
+    if (Test-Path -LiteralPath $developmentSettingsPath -PathType Leaf) {
+        Remove-Item -LiteralPath $developmentSettingsPath -Force
+    }
+    if (Test-Path -LiteralPath $developmentSettingsPath) {
+        throw 'Portable package must not contain Development settings.'
+    }
+
     $requiredFiles = @(
         'DeveloperControlCenter.Launcher.exe',
         'DeveloperControlCenter.Launcher.dll',
@@ -163,7 +171,8 @@ Si DCC no inicia, conserva el mensaje de error y consulta el log local. No borre
 
     $forbiddenFilePatterns = @(
         '*.db', '*.db-*', '*.sqlite', '*.sqlite3', '*.sqlite-*', '*.wal', '*.shm',
-        '*.log', '*.pdb', '*.pem', '*.pfx', '*.p12', '*.key', '.env', '.env.*', 'secrets.json'
+        '*.log', '*.pdb', '*.pem', '*.pfx', '*.p12', '*.key', '.env', '.env.*', 'secrets.json',
+        'appsettings.Development.json'
     )
     $publishedFiles = @(Get-ChildItem -LiteralPath $packageRoot -File -Recurse)
     foreach ($file in $publishedFiles) {

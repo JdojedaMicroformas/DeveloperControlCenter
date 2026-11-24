@@ -29,7 +29,7 @@ Al final imprime el SHA-256 del ZIP. Si ya existe un ZIP con esa versión, el sc
 
 Para un snapshot de código que no tenga `.git` (por ejemplo, uno creado con `git archive`), proporciona la revisión fuente explícitamente: `-SourceCommit e5ad31e`. El script valida que sea un identificador hexadecimal de commit. En un checkout normal omite esa opción y el manifiesto registra el `HEAD` actual.
 
-El paquete contiene una carpeta raíz `DeveloperControlCenter/`, el launcher, las dependencias runtime de Windows, configuración genérica, `wwwroot/`, `README.md` y `build-info.json`. El empaquetador elimina PDB y rechaza bases SQLite, sidecars, logs, archivos de entorno y archivos comunes de claves/secretos.
+El paquete contiene una carpeta raíz `DeveloperControlCenter/`, el launcher, las dependencias runtime de Windows, `appsettings.json`, `appsettings.Production.json`, `wwwroot/`, `README.md` y `build-info.json`. `appsettings.Development.json` se excluye de la distribución. El empaquetador elimina PDB y rechaza bases SQLite, sidecars, logs, archivos de entorno y archivos comunes de claves/secretos.
 
 ## Primera ejecución
 

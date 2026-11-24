@@ -101,3 +101,20 @@ Se comprobó el launcher 0.1.2 activo y se ejecutó Test Access. Como el conecto
 | Idempotencia, cache y persistencia | APROBADO previamente en REL-02A.5 | No se repitieron: dos syncs reales y recuperación de caché tras reinicio ya quedaron documentados. A.6 confirmó `Connected`, una caché pública y ninguna privada; la snapshot posterior a Test Access validó SQLite (`ok`, 0 FK, 14 migraciones). |
 
 **Dictamen consolidado REL-02A: PARCIAL.** La autenticación, lectura/sincronización pública, idempotencia y persistencia continúan aprobadas. Tras reiniciar y obtener un token nuevo, Test Access sigue sin listar el privado. El usuario confirmó visualmente que DCC muestra solo el repositorio público. A.5 mantiene como no verificadas PR/reviews/CI reales, paginación real y permisos efectivos.
+
+## Resultados REL-02A.8 — 2026-11-24
+
+| Capacidad | Estado | Evidencia resumida |
+|---|---|---|
+| Respaldo Personal previo | APROBADO | SQLite Online Backup API; integridad `ok`, 0 FK, 14 migraciones; SHA-256 consignado en el informe A.8. |
+| Test Access corporativo | APROBADO REAL | HTTP 200, `Connected`, 275 repositorios iniciales; secreto de Credential Manager no expuesto. |
+| Repositorios autorizados | APROBADO REAL | Test Access: 0 públicos y 275 privados. Dos syncs reportaron 275 y 276; caché final: 276 privados; no se registran nombres ni IDs. |
+| Paginación del inventario de instalación | APROBADO REAL CON ALCANCE | El resultado de 275 repositorios con `per_page=100` evidencia varias páginas; conteo exacto de páginas no capturado. |
+| Separación de instalaciones | APROBADO para caché / PARCIAL para autenticación independiente | Snapshot SQLite: dos identidades distintas; instalación corporativa 276 repos/5,409 items y otra instalación 1 repo/4 items. La otra credencial no se probó de nuevo. |
+| Sync real y recursos | PARCIAL | Dos syncs autorizados HTTP 200; datos reales para 276 repos, 5,409 items; 8 repositorios stale; ambos `IsStale=true`, sin `LastSuccessfulSyncAtUtc`. |
+| Idempotencia | APROBADO sin duplicados | Cero claves duplicadas tras segunda sync; total aumentó +6 (5 ramas y 1 commit) y repositorios +1 entre snapshots, cambio de origen no atribuible. |
+| Permisos efectivos | NO VERIFICADO | El flujo no expone detalle de permisos concedidos. |
+| Revisión visual | APROBADA MANUAL CON ALCANCE | El usuario confirmó que la sección GitHub coincide con lo observado tras reiniciar; sin nombres/capturas. Codex no automatizó navegador. |
+| Persistencia tras reinicio | APROBADO por API | Cierre desde bandeja confirmado, lock/puerto liberados; al reabrir se recuperaron 2 instalaciones y caché corporativa 276 repos/5,409 items, 8 stale. Integridad final después de reapertura pendiente. |
+
+**Resultado REL-02A.8: PARCIAL.** El usuario autorizó el sync global después de conocer su alcance; ambos recorridos quedaron parciales con ocho repositorios stale. La caché persistió tras reiniciar y respondió por API, y la UI fue confirmada manualmente por el usuario. Falta cierre de la segunda instancia e integrity/FK final; los permisos efectivos siguen sin verificar. Ver `docs/verification/REL-02A.8-github-organization-certification.md`.

@@ -79,7 +79,7 @@ Resultados de cierre en esta rama:
 
 El primer `dotnet ef migrations has-pending-model-changes` ejecutado mientras .NET compilaba en paralelo terminó con “Build failed”; repetido en solitario con `--no-build` produjo el resultado indicado. No se aplicaron migraciones.
 
-Ninguna validación empleó SQLite Personal, realizó llamadas reales a GitHub ni modificó recursos remotos. Se confirmó que existen 17 migraciones antes y después; no se aplicaron ni agregaron migraciones. Commit de implementación/documentación: se informará en el cierre del trabajo.
+Ninguna validación empleó SQLite Personal, realizó llamadas reales a GitHub ni modificó recursos remotos. Se confirmó que existen 17 migraciones antes y después; no se aplicaron ni agregaron migraciones. Commit de implementación: `f827f22` (`feat(github): add bounded background synchronization`).
 
 ## Seguridad
 

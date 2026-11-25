@@ -205,3 +205,7 @@ Por tanto el plan técnico de durabilidad/cancelación no se considera cerrado. 
 | Migración | Evidencia focal histórica A.13.1 4/4 desde 14/16/17; no repetida en A.13.2. | Confirmar desde PowerShell normal el salto acumulado y rechazo de esquema más nuevo. |
 
 El bloqueo actual es de certificación, no una autorización para ampliar funcionalidad. No cambiar dependencias ni concurrencia hasta contar con mediciones reproducibles. Dictamen: **PARCIAL**.
+
+### Addendum REL-02A.13.2A — pruebas de crash de worker
+
+Se añadió un hook de barrera disponible solo en Testing, con implementación no-op por defecto y reemplazo en IntegrationTests. Production no registra ni resuelve el hook. El harness de proceso hijo termina realmente el árbol iniciado por cada prueba y reinicia sobre SQLite temporal. CRASH-01..06 pasan 6/6, incluyendo interrupción con transacción SQLite abierta, recuperación del run persistido, no reanudación remota, preservación de contenido/fecha y ausencia de jobs activos huérfanos. La regresión acumulada en el runner volvió a tener handshake timeout de 90 s en los tres test projects (TRX total 0), por lo que su estado queda NO VERIFICADO. No repetir el benchmark durable. La matriz completa de 13 cancelaciones continúa pendiente para A.13.2B. Dictamen: **PARCIAL** hasta verificar suite acumulada en un runner que complete VSTest; no mezclar ese bloqueo con el resultado focal 6/6.

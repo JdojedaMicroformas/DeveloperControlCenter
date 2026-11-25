@@ -72,6 +72,22 @@
 
 Dictamen acumulado de REL-02A.13.2: **PARCIAL** hasta completar pruebas de crash de worker y matriz determinista de cancelación. Ver `docs/verification/REL-02A.13.2-github-final-certification.md`.
 
+### REL-02A.13.2A — recuperación abrupta del worker (2026-11-25)
+
+| ID | Escenario | Estado | Evidencia |
+|---|---|---|---|
+| CRASH-01 | Job commitado a SQLite antes de enqueue; matar proceso hijo | APROBADO AUTOMATIZADO | Job reconciliado `Interrupted`, sin sync automática ni job huérfano. |
+| CRASH-02 | Job aceptado/en canal mientras reader está detenido | APROBADO AUTOMATIZADO | Reinicio reconcilia job `Interrupted`, no lo reanuda. |
+| CRASH-03 | Respuesta repo recibida antes de persistir; matar worker | APROBADO AUTOMATIZADO | Se conserva caché anterior y timestamp de éxito; no hay requests posteriores al restart. |
+| CRASH-04 | Kill durante escritura con transacción SQLite abierta | APROBADO AUTOMATIZADO | Interceptor señaló solo con `DbCommand.Transaction != null`; integrity `ok`, FK vacías y sin cambios parciales al reiniciar. |
+| CRASH-05 | Items/run persistidos antes del estado terminal del job | APROBADO AUTOMATIZADO | Restart reconcilia job `Succeeded`; items sin duplicar, sin nueva llamada remota. |
+| CRASH-06 | `CancelRequested` confirmado antes de señalizar token; kill | APROBADO AUTOMATIZADO | Restart `Interrupted`; caché/fecha exitosa preservadas, sin retry automático. |
+| Regresión acumulada .NET sin benchmark durable | NO VERIFICADO | VSTest handshake testhost expiró en 90 s en UnitTests, IntegrationTests y Launcher.Tests; TRX total 0, no assertions ejecutadas. |
+| Benchmark durable | NO REPETIDO | Se mantiene evidencia A.13.2; fuera de esta actividad por instrucción. |
+| Cancelación determinista 13 ventanas | PENDIENTE REL-02A.13.2B | A.13.2A no la implementa. |
+
+Prueba focal `WorkerProcessTerminationAtDurableBoundaryRecoversWithoutAutomaticRetry`: 6/6; build Release: aprobado, 0 warnings/errors. Dictamen A.13.2A: **PARCIAL**, porque la suite acumulada no concluyó en este runner. Ver `docs/verification/REL-02A.13.2A-github-worker-crash-recovery.md`.
+
 ## Resultados REL-02A.5 — 2026-11-24
 
 Estos resultados describen la única instalación configurada y autorizada en la base Personal. No se publican nombres, propietarios ni IDs de repositorio.

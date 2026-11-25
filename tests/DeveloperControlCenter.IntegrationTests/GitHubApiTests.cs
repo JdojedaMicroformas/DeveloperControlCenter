@@ -2,7 +2,9 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Diagnostics;
+using System.Data.Common;
 using DeveloperControlCenter.Application.GitHub;
+using DeveloperControlCenter.Api;
 using DeveloperControlCenter.Domain;
 using DeveloperControlCenter.Infrastructure.GitHub;
 using DeveloperControlCenter.Infrastructure.Persistence;
@@ -10,6 +12,7 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -271,6 +274,232 @@ public sealed class GitHubApiTests
             }
         }
         finally { Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); if (Directory.Exists(directory)) Directory.Delete(directory, true); }
+    }
+
+    [Theory]
+    [InlineData("PersistedBeforeEnqueue")]
+    [InlineData("QueuedBeforeWorkerRead")]
+    [InlineData("RunningBeforeExecution")]
+    [InlineData("TransactionDuringPersistence")]
+    [InlineData("ResultsBeforeTerminalUpdate")]
+    [InlineData("CancelRequestedBeforeSignal")]
+    public async Task WorkerProcessTerminationAtDurableBoundaryRecoversWithoutAutomaticRetry(string scenario)
+    {
+        Assert.True(OperatingSystem.IsWindows(), "This child-process recovery test is certified on Windows.");
+        var root = Path.Combine(Path.GetTempPath(), "dcc-github-crash-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var signal = Path.Combine(root, "barrier.signal");
+        var jobFile = Path.Combine(root, "job.id");
+        var child = new Process { StartInfo = new ProcessStartInfo("dotnet") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true } };
+        child.StartInfo.ArgumentList.Add("test");
+        child.StartInfo.ArgumentList.Add(Path.Combine(FindRepositoryRoot(), "tests", "DeveloperControlCenter.IntegrationTests", "DeveloperControlCenter.IntegrationTests.csproj"));
+        child.StartInfo.ArgumentList.Add("-c"); child.StartInfo.ArgumentList.Add("Release");
+        child.StartInfo.ArgumentList.Add("--no-build"); child.StartInfo.ArgumentList.Add("--no-restore");
+        child.StartInfo.ArgumentList.Add("--filter"); child.StartInfo.ArgumentList.Add("FullyQualifiedName~WorkerCrashChildScenario");
+        child.StartInfo.Environment["DCC_WORKER_CRASH_SCENARIO"] = scenario;
+        child.StartInfo.Environment["DCC_WORKER_CRASH_ROOT"] = root;
+        child.StartInfo.Environment["DCC_WORKER_CRASH_SIGNAL"] = signal;
+        child.StartInfo.Environment["DCC_WORKER_CRASH_JOB"] = jobFile;
+        try
+        {
+            Assert.True(child.Start());
+            await WaitForFileAsync(signal, child, TimeSpan.FromSeconds(60));
+            if (scenario is "QueuedBeforeWorkerRead" or "RunningBeforeExecution" or "TransactionDuringPersistence") await WaitForFileAsync(jobFile, child, TimeSpan.FromSeconds(30));
+            Assert.False(child.HasExited, "The child must be alive and blocked at the deterministic worker barrier before termination.");
+            child.Kill(entireProcessTree: true);
+            await child.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(20));
+            Assert.NotEqual(0, child.ExitCode);
+
+            var jobId = Guid.Parse((scenario is "QueuedBeforeWorkerRead" or "RunningBeforeExecution" or "TransactionDuringPersistence" ? await File.ReadAllTextAsync(jobFile) : await File.ReadAllTextAsync(signal)).Trim());
+            var recoveryRemote = new FakeRemote();
+            using var restarted = new GitHubApiFactory(Path.Combine(root, "worker.db"), recoveryRemote);
+            using var client = restarted.CreateClient();
+            using var jobResponse = await client.GetAsync($"/api/github/sync-jobs/{jobId}");
+            jobResponse.EnsureSuccessStatusCode();
+            using var jobJson = System.Text.Json.JsonDocument.Parse(await jobResponse.Content.ReadAsStringAsync());
+            var state = jobJson.RootElement.GetProperty("job").GetProperty("state").GetString();
+            Assert.Equal(scenario == "ResultsBeforeTerminalUpdate" ? "Succeeded" : "Interrupted", state);
+            Assert.Equal(0, recoveryRemote.RequestCount);
+
+            await AssertWorkerDatabaseIntegrityAsync(Path.Combine(root, "worker.db"));
+            Assert.Equal(1, await ReadScalarAsync(Path.Combine(root, "worker.db"), "SELECT COUNT(*) FROM GitHubSyncJobs WHERE Id=$id", jobId));
+            Assert.Equal(scenario is "RunningBeforeExecution" or "TransactionDuringPersistence" or "ResultsBeforeTerminalUpdate" or "CancelRequestedBeforeSignal" ? 2 : 1,
+                await ReadScalarAsync(Path.Combine(root, "worker.db"), "SELECT COUNT(*) FROM GitHubSyncJobs"));
+            Assert.Equal(0, await ReadScalarAsync(Path.Combine(root, "worker.db"), "SELECT COUNT(*) FROM GitHubSyncJobs j LEFT JOIN GitHubInstallations i ON i.Id=j.InstallationId WHERE i.Id IS NULL"));
+            Assert.Equal(0, await ReadScalarAsync(Path.Combine(root, "worker.db"), "SELECT COUNT(*) FROM GitHubSyncJobs WHERE State IN (0,1,2)"));
+            if (scenario is "RunningBeforeExecution" or "TransactionDuringPersistence" or "ResultsBeforeTerminalUpdate" or "CancelRequestedBeforeSignal")
+            {
+                var installationId = jobJson.RootElement.GetProperty("job").GetProperty("installationId").GetGuid();
+                Assert.Equal(await File.ReadAllTextAsync(Path.Combine(root, "cache.fingerprint")), await GetCacheFingerprintAsync(Path.Combine(root, "worker.db")));
+                Assert.Equal(3, await ReadScalarAsync(Path.Combine(root, "worker.db"), "SELECT COUNT(*) FROM GitHubItems"));
+                if (scenario != "ResultsBeforeTerminalUpdate")
+                    Assert.Equal(DateTimeOffset.Parse(await File.ReadAllTextAsync(Path.Combine(root, "successful-sync.txt")), System.Globalization.CultureInfo.InvariantCulture),
+                        await GetLastSuccessfulSyncAsync(client, installationId));
+            }
+        }
+        finally
+        {
+            if (!child.HasExited) { child.Kill(entireProcessTree: true); await child.WaitForExitAsync(); }
+            child.Dispose();
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task WorkerCrashChildScenario()
+    {
+        var scenario = Environment.GetEnvironmentVariable("DCC_WORKER_CRASH_SCENARIO");
+        if (string.IsNullOrWhiteSpace(scenario)) return;
+        var root = Environment.GetEnvironmentVariable("DCC_WORKER_CRASH_ROOT")!;
+        var signal = Environment.GetEnvironmentVariable("DCC_WORKER_CRASH_SIGNAL")!;
+        var jobFile = Environment.GetEnvironmentVariable("DCC_WORKER_CRASH_JOB")!;
+        var databasePath = Path.Combine(root, "worker.db");
+        var remote = new FakeRemote();
+        var keys = new FakeKeyStore();
+        Guid installationId;
+
+        using (var setup = new GitHubApiFactory(databasePath, remote, keyStore: keys))
+        using (var setupClient = setup.CreateClient())
+        using (var rsa = RSA.Create(2048))
+        {
+            using var created = await setupClient.PostAsJsonAsync("/api/github/installations", new GitHubInstallationInput("Crash test", 3, 9_000_001, rsa.ExportRSAPrivateKeyPem()));
+            created.EnsureSuccessStatusCode();
+            using var saved = System.Text.Json.JsonDocument.Parse(await created.Content.ReadAsStringAsync());
+            installationId = saved.RootElement.GetProperty("id").GetGuid();
+            if (scenario is "RunningBeforeExecution" or "TransactionDuringPersistence" or "ResultsBeforeTerminalUpdate" or "CancelRequestedBeforeSignal")
+            {
+                (await setupClient.PostAsync($"/api/github/installations/{installationId}/sync", null)).EnsureSuccessStatusCode();
+                await File.WriteAllTextAsync(Path.Combine(root, "successful-sync.txt"), (await GetLastSuccessfulSyncAsync(setupClient, installationId))!.Value.ToString("O", System.Globalization.CultureInfo.InvariantCulture));
+                await File.WriteAllTextAsync(Path.Combine(root, "cache.fingerprint"), await GetCacheFingerprintAsync(databasePath));
+            }
+        }
+
+        if (scenario == "CancelRequestedBeforeSignal")
+        {
+            remote.RepositoryListEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            remote.RepositoryListGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
+        var point = scenario switch
+        {
+            "PersistedBeforeEnqueue" => GitHubSyncJobTestPoint.JobPersistedBeforeEnqueue,
+            "QueuedBeforeWorkerRead" => GitHubSyncJobTestPoint.WorkerReadyBeforeRead,
+            "RunningBeforeExecution" => GitHubSyncJobTestPoint.RepositoryFetchedBeforePersistence,
+            "TransactionDuringPersistence" => (GitHubSyncJobTestPoint?)null,
+            "ResultsBeforeTerminalUpdate" => GitHubSyncJobTestPoint.ResultsPersistedBeforeTerminalJobUpdate,
+            "CancelRequestedBeforeSignal" => GitHubSyncJobTestPoint.CancellationPersistedBeforeSignal,
+            _ => throw new ArgumentException("Unknown child crash scenario.")
+        };
+        var hook = point is { } selectedPoint ? new FileWorkerCrashBarrier(selectedPoint, signal) : null;
+        var transactionBarrier = scenario == "TransactionDuringPersistence" ? new FileSqliteTransactionCrashBarrier(signal) : null;
+        using var factory = new GitHubApiFactory(databasePath, remote, testHook: hook, keyStore: keys, persistenceInterceptor: transactionBarrier);
+        using var client = factory.CreateClient();
+        using var accepted = await client.PostAsJsonAsync($"/api/github/installations/{installationId}/sync-jobs/full", new { });
+        accepted.EnsureSuccessStatusCode();
+        using var acceptedJson = System.Text.Json.JsonDocument.Parse(await accepted.Content.ReadAsStringAsync());
+        var jobId = acceptedJson.RootElement.GetProperty("jobId").GetGuid();
+        await File.WriteAllTextAsync(jobFile, jobId.ToString());
+
+        if (scenario == "CancelRequestedBeforeSignal")
+        {
+            await remote.RepositoryListEntered.Task.WaitAsync(TimeSpan.FromSeconds(15));
+            using var cancellation = await client.PostAsync($"/api/github/sync-jobs/{jobId}/cancel", null);
+            cancellation.EnsureSuccessStatusCode();
+        }
+        if (scenario is not "QueuedBeforeWorkerRead" and not "TransactionDuringPersistence") await hook!.Reached.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        await Task.Delay(Timeout.InfiniteTimeSpan);
+    }
+
+    private static async Task WaitForFileAsync(string path, Process process, TimeSpan timeout)
+    {
+        var deadline = DateTimeOffset.UtcNow + timeout;
+        while (DateTimeOffset.UtcNow < deadline)
+        {
+            if (File.Exists(path)) return;
+            if (process.HasExited)
+                throw new InvalidOperationException($"Crash harness exited before barrier (exit {process.ExitCode}). stdout={await process.StandardOutput.ReadToEndAsync()} stderr={await process.StandardError.ReadToEndAsync()}");
+            await Task.Delay(25);
+        }
+        throw new TimeoutException("Crash harness did not reach its deterministic barrier.");
+    }
+
+    private static string FindRepositoryRoot()
+    {
+        for (var current = new DirectoryInfo(AppContext.BaseDirectory); current is not null; current = current.Parent)
+            if (File.Exists(Path.Combine(current.FullName, "DeveloperControlCenter.sln"))) return current.FullName;
+        throw new DirectoryNotFoundException("Repository root could not be located for the child worker crash test.");
+    }
+
+    private static async Task AssertWorkerDatabaseIntegrityAsync(string path)
+    {
+        await using var connection = new Microsoft.Data.Sqlite.SqliteConnection(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder
+        { DataSource = path, Mode = Microsoft.Data.Sqlite.SqliteOpenMode.ReadOnly, Pooling = false, ForeignKeys = true }.ToString());
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = "PRAGMA integrity_check";
+        Assert.Equal("ok", Convert.ToString(await command.ExecuteScalarAsync()));
+        command.CommandText = "PRAGMA foreign_key_check";
+        await using var reader = await command.ExecuteReaderAsync();
+        Assert.False(await reader.ReadAsync());
+    }
+
+    private static async Task<long> ReadScalarAsync(string path, string sql, Guid? id = null)
+    {
+        await using var connection = new Microsoft.Data.Sqlite.SqliteConnection(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder
+        { DataSource = path, Mode = Microsoft.Data.Sqlite.SqliteOpenMode.ReadOnly, Pooling = false }.ToString());
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand(); command.CommandText = sql;
+        if (id is not null) command.Parameters.AddWithValue("$id", id.Value);
+        return Convert.ToInt64(await command.ExecuteScalarAsync());
+    }
+
+    private static async Task<string> GetCacheFingerprintAsync(string path)
+    {
+        await using var connection = new Microsoft.Data.Sqlite.SqliteConnection(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder
+        { DataSource = path, Mode = Microsoft.Data.Sqlite.SqliteOpenMode.ReadOnly, Pooling = false }.ToString());
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT Kind, ExternalKey, Title, State, Sha, Branch FROM GitHubItems ORDER BY Kind, ExternalKey";
+        await using var reader = await command.ExecuteReaderAsync();
+        var rows = new List<string>();
+        while (await reader.ReadAsync()) rows.Add(string.Join("|", Enumerable.Range(0, reader.FieldCount).Select(index => reader.IsDBNull(index) ? "<null>" : Convert.ToString(reader.GetValue(index), System.Globalization.CultureInfo.InvariantCulture))));
+        return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(string.Join("\n", rows))));
+    }
+
+    private sealed class FileWorkerCrashBarrier(GitHubSyncJobTestPoint target, string signalPath) : IGitHubSyncJobTestHook
+    {
+        public TaskCompletionSource Reached { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public async Task ReachAsync(GitHubSyncJobTestPoint point, Guid jobId, CancellationToken cancellationToken)
+        {
+            if (point != target) return;
+            await File.WriteAllTextAsync(signalPath, jobId.ToString(), cancellationToken);
+            Reached.TrySetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+        }
+    }
+
+    private sealed class FileSqliteTransactionCrashBarrier(string signalPath) : DbCommandInterceptor
+    {
+        public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command, CommandEventData eventData,
+            InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+        {
+            await PauseIfTargetWriteAsync(command, cancellationToken);
+            return result;
+        }
+
+        public override async ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand command, CommandEventData eventData,
+            InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        {
+            await PauseIfTargetWriteAsync(command, cancellationToken);
+            return result;
+        }
+
+        private async Task PauseIfTargetWriteAsync(DbCommand command, CancellationToken cancellationToken)
+        {
+            if (!command.CommandText.Contains("GitHubItems", StringComparison.OrdinalIgnoreCase) || command.Transaction is null) return;
+            await File.WriteAllTextAsync(signalPath, "transaction-open");
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+        }
     }
 
     [Fact]
@@ -806,7 +1035,7 @@ public sealed class GitHubApiTests
         return value.ValueKind == System.Text.Json.JsonValueKind.Null ? null : value.GetDateTimeOffset();
     }
 
-    private sealed class GitHubApiFactory(string path, FakeRemote remote, TimeProvider? timeProvider = null, int maxConcurrentRepositories = 3) : WebApplicationFactory<Program>
+    private sealed class GitHubApiFactory(string path, FakeRemote remote, TimeProvider? timeProvider = null, int maxConcurrentRepositories = 3, IGitHubSyncJobTestHook? testHook = null, FakeKeyStore? keyStore = null, IInterceptor? persistenceInterceptor = null) : WebApplicationFactory<Program>
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
@@ -816,8 +1045,10 @@ public sealed class GitHubApiTests
             builder.ConfigureServices(services =>
             {
                 services.RemoveAll<TimeProvider>(); services.AddSingleton(timeProvider ?? TimeProvider.System);
-                services.RemoveAll<IGitHubPrivateKeyStore>(); services.AddSingleton<IGitHubPrivateKeyStore, FakeKeyStore>();
+                services.RemoveAll<IGitHubPrivateKeyStore>(); services.AddSingleton<IGitHubPrivateKeyStore>(keyStore ?? new FakeKeyStore());
                 services.RemoveAll<IGitHubRemoteClientFactory>(); services.AddSingleton<IGitHubRemoteClientFactory>(remote);
+                if (testHook is not null) { services.RemoveAll<IGitHubSyncJobTestHook>(); services.AddSingleton(testHook); }
+                if (persistenceInterceptor is not null) services.AddSingleton(persistenceInterceptor);
             });
         }
     }

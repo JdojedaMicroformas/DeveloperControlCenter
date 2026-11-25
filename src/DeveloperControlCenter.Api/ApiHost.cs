@@ -15,6 +15,7 @@ using DeveloperControlCenter.Infrastructure.Jira;
 using DeveloperControlCenter.Infrastructure.Persistence;
 using DeveloperControlCenter.Infrastructure.SqlScripts;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 
 namespace DeveloperControlCenter.Api;
 
@@ -71,6 +72,8 @@ public static class ApiHost
         {
             var databaseLocation = services.GetRequiredService<SqliteDatabaseLocation>();
             options.UseSqlite(databaseLocation.ConnectionString);
+            if (services.GetRequiredService<IHostEnvironment>().IsEnvironment("Testing"))
+                options.AddInterceptors(services.GetServices<IInterceptor>());
         });
         builder.Services.AddHostedService<DatabaseMigrationHostedService>();
         builder.Services.AddSingleton<IRepositoryDiscovery, RepositoryDiscoveryService>();
@@ -87,10 +90,13 @@ public static class ApiHost
         builder.Services.AddSingleton<IGitHubRemoteClientFactory>(services => new GitHubRemoteClientFactory(
             services.GetRequiredService<TimeProvider>(), services.GetRequiredService<IGitHubHttpClientFactory>(),
             Math.Clamp(services.GetRequiredService<IConfiguration>().GetValue("GitHubSync:MaxConcurrentHttpRequests", 8), 1, 20)));
+        if (builder.Environment.IsEnvironment("Testing"))
+            builder.Services.AddSingleton<IGitHubSyncJobTestHook, NoopGitHubSyncJobTestHook>();
         builder.Services.AddScoped<IGitHubApplicationService>(services => new GitHubApplicationService(
             services.GetRequiredService<ControlCenterDbContext>(), services.GetRequiredService<IGitHubPrivateKeyStore>(),
             services.GetRequiredService<IGitHubRemoteClientFactory>(), services.GetRequiredService<TimeProvider>(),
-            Math.Clamp(services.GetRequiredService<IConfiguration>().GetValue("GitHubSync:MaxConcurrentRepositories", 3), 1, 5)));
+            Math.Clamp(services.GetRequiredService<IConfiguration>().GetValue("GitHubSync:MaxConcurrentRepositories", 3), 1, 5),
+            services.GetService<IGitHubSyncJobTestHook>()));
         builder.Services.AddSingleton<GitHubSyncJobQueue>();
         builder.Services.AddHostedService(services => services.GetRequiredService<GitHubSyncJobQueue>());
         builder.Services.AddScoped<IDeploymentService, EfDeploymentService>();

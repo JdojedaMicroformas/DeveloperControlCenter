@@ -30,6 +30,7 @@ public sealed class GitHubSyncJobQueue : BackgroundService
     private readonly HostReadiness _readiness;
     private readonly TimeProvider _clock;
     private readonly ILogger<GitHubSyncJobQueue> _logger;
+    private readonly IGitHubSyncJobTestHook? _testHook;
     private readonly ConcurrentDictionary<Guid, CancellationTokenSource> _cancellations = new();
     private readonly ConcurrentDictionary<Guid, Guid> _activeInstallations = new();
     private readonly int _parallelJobs;
@@ -37,13 +38,15 @@ public sealed class GitHubSyncJobQueue : BackgroundService
     private int _isStopping;
 
     public GitHubSyncJobQueue(IDbContextFactory<ControlCenterDbContext> databases, IServiceScopeFactory scopeFactory,
-        HostReadiness readiness, IConfiguration configuration, TimeProvider clock, ILogger<GitHubSyncJobQueue> logger)
+        HostReadiness readiness, IConfiguration configuration, TimeProvider clock, ILogger<GitHubSyncJobQueue> logger,
+        IGitHubSyncJobTestHook? testHook = null)
     {
         _databases = databases;
         _scopeFactory = scopeFactory;
         _readiness = readiness;
         _clock = clock;
         _logger = logger;
+        _testHook = testHook;
         var capacity = Math.Clamp(configuration.GetValue("GitHubSync:QueueCapacity", 8), 1, 64);
         _parallelJobs = Math.Clamp(configuration.GetValue("GitHubSync:ParallelJobs", 2), 1, 5);
         _queueSlots = new SemaphoreSlim(capacity, capacity);
@@ -120,6 +123,8 @@ public sealed class GitHubSyncJobQueue : BackgroundService
                 throw;
             }
 
+            if (_testHook is not null) await _testHook.ReachAsync(GitHubSyncJobTestPoint.JobPersistedBeforeEnqueue, jobId, cancellationToken);
+
             var cancellation = new CancellationTokenSource();
             _cancellations[jobId] = cancellation;
             if (!_channel.Writer.TryWrite(jobId))
@@ -184,6 +189,7 @@ public sealed class GitHubSyncJobQueue : BackgroundService
                 .SetProperty(item => item.CancellationRequestedAtUtc, now)
                 .SetProperty(item => item.LastProgressAtUtc, now), cancellationToken);
         if (updated == 0) return false;
+        if (_testHook is not null) await _testHook.ReachAsync(GitHubSyncJobTestPoint.CancellationPersistedBeforeSignal, id, cancellationToken);
         if (_cancellations.TryGetValue(id, out var cancellation)) await cancellation.CancelAsync();
         return true;
     }
@@ -214,6 +220,7 @@ public sealed class GitHubSyncJobQueue : BackgroundService
     {
         try
         {
+            if (_testHook is not null) await _testHook.ReachAsync(GitHubSyncJobTestPoint.WorkerReadyBeforeRead, Guid.Empty, stoppingToken);
             await foreach (var jobId in _channel.Reader.ReadAllAsync(stoppingToken))
             {
                 _queueSlots.Release();
@@ -250,6 +257,7 @@ public sealed class GitHubSyncJobQueue : BackgroundService
             using var scope = _scopeFactory.CreateScope();
             var service = scope.ServiceProvider.GetRequiredService<IGitHubApplicationService>();
             var result = await ExecuteAsync(service, request, linked.Token);
+            if (_testHook is not null) await _testHook.ReachAsync(GitHubSyncJobTestPoint.ResultsPersistedBeforeTerminalJobUpdate, jobId, CancellationToken.None);
             await using var progressDb = await _databases.CreateDbContextAsync(CancellationToken.None);
             var persistedJob = await progressDb.GitHubSyncJobs.SingleAsync(item => item.Id == jobId, CancellationToken.None);
             var run = result.RunId != Guid.Empty

@@ -11,11 +11,13 @@ using Microsoft.EntityFrameworkCore;
 namespace DeveloperControlCenter.Infrastructure.GitHub;
 
 public sealed class GitHubApplicationService(ControlCenterDbContext database, IGitHubPrivateKeyStore keyStore,
-    IGitHubRemoteClientFactory remoteFactory, TimeProvider timeProvider, int maxConcurrentRepositories = 3) : IGitHubApplicationService
+    IGitHubRemoteClientFactory remoteFactory, TimeProvider timeProvider, int maxConcurrentRepositories = 3,
+    IGitHubSyncJobTestHook? testHook = null) : IGitHubApplicationService
 {
     private static readonly Regex JiraKeyPattern = new(@"(?<![A-Z0-9])([A-Z][A-Z0-9]+-\d{1,10})(?![A-Z0-9])", RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
     private static readonly Regex SecretPattern = new(@"\b(?:gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,})\b|\b(?:access[_-]?token|password|secret)\s*[:=]\s*[^\s,;]+|-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----", RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase, TimeSpan.FromMilliseconds(100));
     private readonly int _repositoryConcurrency = Math.Clamp(maxConcurrentRepositories, 1, 5);
+    private readonly IGitHubSyncJobTestHook? _testHook = testHook;
 
     public async Task<IReadOnlyList<GitHubInstallationView>> GetInstallationsAsync(CancellationToken cancellationToken)
     {
@@ -391,6 +393,7 @@ public sealed class GitHubApplicationService(ControlCenterDbContext database, IG
                         IReadOnlyList<RemoteGitHubItem>? items = null; GitHubRemoteException? error = null;
                         try { items = await client.GetRepositoryItemsAsync(remote.Owner, remote.Name, ct, remote.Id); }
                         catch (GitHubRemoteException ex) { error = ex; }
+                        if (_testHook is not null) await _testHook.ReachAsync(GitHubSyncJobTestPoint.RepositoryFetchedBeforePersistence, Guid.Empty, ct);
                         await fetchChannel.Writer.WriteAsync((remote, items, error), ct);
                     });
                     fetchChannel.Writer.TryComplete();

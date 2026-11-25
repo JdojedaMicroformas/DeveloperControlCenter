@@ -92,3 +92,9 @@ La continuación incorporó persistencia previa a aceptación mediante `GitHubSy
 El resultado permanece **PARCIAL**. En esta sesión pasó 1/1 la prueba focal de admisión HTTP, idempotencia y recuperación de un job encolado tras reiniciar un host aislado. La suite completa y la corrida enfocada de benchmark/cancelación no terminaron antes del timeout de VSTest. El benchmark end-to-end está agregado, pero sus mediciones no se consideran obtenidas. Las cifras del informe principal son evidencia histórica de A.13, solo del tramo remoto simulado y no cambian de alcance por las modificaciones posteriores.
 
 Se agregaron las migraciones 18 y 19 (total 19). No se aplicaron a una base persistente. React Doctor sigue pendiente por `ENOTFOUND registry.npmjs.org`. No se usó GitHub real ni SQLite Personal.
+
+## Addendum REL-02A.13.2 — 2026-11-25
+
+La suite completa sigue sin certificarse. Un test mínimo UnitTests falló antes de ejecutar casos: la traza registra `SocketException 10013` en la comunicación local de `testhost` y VSTest devuelve TRX con 0 tests. Una prueba mínima de Launcher pasó 1/1 y la prueba de admisión durable de IntegrationTests pasó 1/1. El benchmark A.13.1 se ejecutó aislado: blame falló al conectar con `datacollector`; sin blame el método llegó a estar activo pero no produjo resultado durante más de 10 minutos. No se obtuvieron métricas.
+
+El diagnóstico completo, comandos para una sesión normal PowerShell y la matriz pendiente están en `docs/verification/REL-02A.13.2-github-final-certification.md`. Dictamen consolidado A.13/A.13.1: **PARCIAL**. La evidencia VSTest prueba una denegación Winsock en la sesión, pero el test del Launcher pasó; no se afirma un bloqueo uniforme del runner ni un defecto de aplicación sin resultados del usuario.

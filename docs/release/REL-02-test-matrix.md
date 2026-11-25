@@ -149,3 +149,18 @@ Se comprobó el launcher 0.1.2 activo y se ejecutó Test Access. Como el conecto
 | GitHub real/SQLite Personal | Fuera del alcance | NO EJECUTADO | Sin credenciales, llamadas remotas ni acceso a base Personal durante A.13.1. |
 
 **Dictamen REL-02A.13.1: PARCIAL.** Consultar `docs/verification/REL-02A.13.1-github-sync-durability.md`. Las mediciones remotas sintéticas de REL-02A.13 permanecen históricas y no equivalen al benchmark end-to-end requerido aquí.
+
+## Resultados REL-02A.13.2 — Certificación final
+
+| Escenario | Resultado | Evidencia |
+|---|---|---|
+| Test mínimo UnitTests | NO VERIFICADO (infraestructura runner) | testhost lanzó, pero devolvió `SocketException 10013`; VSTest agotó 90 s y TRX reportó cero casos. |
+| Test focal Integration durable | APROBADO | Admisión/idempotencia/reinicio Queued: 1/1, SQLite temporal. |
+| Test mínimo Launcher | APROBADO | Diagnóstico de fase de arranque: 1/1. |
+| IntegrationTests completa | NO VERIFICADO | El host de pruebas conectó en una corrida pero no hubo resumen; ejecución detenida sin resultado. |
+| Benchmark 276 repos/8 fallos | NO VERIFICADO | Blame se bloqueó en `datacollector`; corrida sin blame inició el caso, que permaneció activo más de 10 minutos sin salida. Sin mediciones. |
+| Suite completa | NO VERIFICADO | No existe ejecución final de los tres proyectos con resúmenes TRX completos. |
+| Cancelación/crash y matriz A–F | PARCIAL | Solo hay escenarios focales/históricos A.13.1; la matriz de 13 ventanas y los cierres abruptos del worker no se completaron. |
+| React/build/EF | APROBADO | React build/lint; build Release; no pending EF model changes. React Doctor permanece pendiente por DNS. |
+
+**Dictamen REL-02A.13.2: PARCIAL.** Esperar los resultados de ejecución en PowerShell normal antes de certificar la suite o el benchmark.

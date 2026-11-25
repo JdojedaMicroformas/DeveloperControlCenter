@@ -184,3 +184,16 @@ No declarar escalabilidad certificada solo porque una llamada responde HTTP 200.
 | Esquema | 19 migraciones versionadas | Migración/backup desde 14, 16 y 17 pasó 4/4 en SQLite temporal; no aplicadas a Personal. La suite global aún requiere completarse. |
 
 Dictamen de la estabilización A.13.1: **PARCIAL** hasta completar suite .NET, benchmark y cierres/cancelaciones pendientes. No iniciar A.14 ni REL-02B con base en este addendum.
+
+## Addendum REL-02A.13.2 — diagnóstico de certificación
+
+| Área | Resultado A.13.2 | Acción pendiente |
+|---|---|---|
+| Testhost UnitTests | VSTest recibió WinSock 10013 en comunicación local antes de ejecutar tests; TRX total 0. | Repetir suites en PowerShell normal y conservar TRX/diagnóstico. |
+| IntegrationTests/Launcher | Pruebas focales de durabilidad y launcher pasaron 1/1 cada una; IntegrationTests completa no obtuvo resultado terminal. | Ejecutar cada proyecto completo por separado. |
+| Benchmark 276/8 | La prueba estuvo activa más de 10 min sin métricas; no hay error SQLite/assertion registrado. | Repetir separado en entorno estable; capturar TRX y recursos del proceso. |
+| `--blame-hang` | En este entorno el data collector no conectó tras 90 s antes del benchmark. | Usar blame solo en una sesión donde la inicialización del collector funcione; no aumentar timeout de forma global. |
+| Cancelación/crash | Matriz de 13 ventanas y proceso hijo A–F sin certificación completa. | Añadir/señalizar pruebas deterministas en la rama solo si una ejecución normal permite validarlas; no sustituir con evidencia STAB de SQLite. |
+| Migración | Evidencia focal histórica A.13.1 4/4 desde 14/16/17; no repetida en A.13.2. | Confirmar desde PowerShell normal el salto acumulado y rechazo de esquema más nuevo. |
+
+El bloqueo actual es de certificación, no una autorización para ampliar funcionalidad. No cambiar dependencias ni concurrencia hasta contar con mediciones reproducibles. Dictamen: **PARCIAL**.

@@ -106,3 +106,9 @@ La migración de reversión elimina la tabla de jobs y, por tanto, sus registros
 4. La reversión de esquema que elimina jobs no conserva ese historial; la ruta segura es restaurar respaldo compatible, no downgrade automático.
 
 **Conclusión:** la persistencia previa a aceptación y la recuperación básica están implementadas y una prueba HTTP/SQLite pasó. Al quedar sin ejecutar el benchmark, los cierres abruptos completos, varias ventanas de cancelación y la suite final completa, REL-02A.13.1 se mantiene **PARCIAL**.
+
+## Addendum REL-02A.13.2 — diagnóstico final
+
+La prueba de admisión durable, idempotencia y reinicio pasó nuevamente en A.13.2 (1/1), así como el contrato HTTP asíncrono (1/1), cancelación selectiva (1/1) y migraciones/backup focales (4/4) en las ejecuciones registradas en el informe A.13.1. Esto no constituye una suite completa. En A.13.2 también pasó una prueba de Launcher mínima; la suite UnitTests no inició ningún test por `SocketException 10013` de testhost. El benchmark persistente 276/8 inició su caso, pero no llegó a terminal en más de 10 minutos y no generó métricas. La matriz completa de cancelación, crash abrupto y migración desde binario anterior sigue sin certificarse. Ver `docs/verification/REL-02A.13.2-github-final-certification.md`.
+
+No hubo cambios funcionales en A.13.2. Dictamen final de certificación: **PARCIAL**, a la espera de ejecutar los comandos en PowerShell normal de Windows y obtener TRX completos.

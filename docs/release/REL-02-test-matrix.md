@@ -118,3 +118,17 @@ Se comprobó el launcher 0.1.2 activo y se ejecutó Test Access. Como el conecto
 | Persistencia tras reinicio | APROBADO | Cierre desde bandeja confirmado, lock/puerto liberados; al reabrir se recuperaron 2 instalaciones y caché corporativa 276 repos/5,409 items, 8 stale. Snapshot posterior: `integrity_check=ok`, 0 FK, 14 migraciones. |
 
 **Resultado REL-02A.8: PARCIAL.** El usuario autorizó el sync global después de conocer su alcance; ambos recorridos quedaron parciales con ocho repositorios stale. La caché persistió tras reiniciar y respondió por API; SQLite se mantuvo íntegra. La UI fue confirmada manualmente por el usuario. Los permisos efectivos siguen sin verificar. Ver `docs/verification/REL-02A.8-github-organization-certification.md`.
+
+## REL-02A.13 — Optimización de sincronización local
+
+| Escenario | Tipo | Estado | Evidencia |
+|---|---|---|---|
+| HTTP 202 y job consultable | API simulada + SQLite temporal | APROBADO | Run persistido y estado terminal consultable con GitHub simulado. |
+| Concurrencia de repositorios 1/2/3/5 | Simulador remoto, 276 repos y 3 repeticiones por nivel | APROBADO | Medianas 3541/2232/1496/914 ms; máximos observados iguales al límite. No incluye persistencia end-to-end. |
+| Límite HTTP global entre instalaciones | Handler HTTP simulado | APROBADO | Seis instalaciones concurrentes; máximo 2 requests con cap configurado en 2. |
+| Cancelación de job | Contrato y prueba | PARCIAL | Endpoint y propagación de token implementados; falta certificar cancelación en todas las ventanas de retry/rate limit y cierre abrupto. |
+| Rate-limit compartido | Código + regresión simulada | PARCIAL | Retry-After/reset y pausa por instalación; no segmentada por recurso y no se probó pausa larga con cancelación. |
+| Cola persistente ante cierre inesperado | Automatizable | PENDIENTE | El job queued no se almacena en SQLite antes de comenzar. |
+| GitHub real | No se ejecuta en A.13 | NO VERIFICADO | No hubo llamadas reales ni modificaciones de credenciales/permisos. |
+
+**Dictamen REL-02A.13: PARCIAL.** Ver el informe de verificación; el benchmark no representa latencias de GitHub ni tiempos de sincronización completa con SQLite.

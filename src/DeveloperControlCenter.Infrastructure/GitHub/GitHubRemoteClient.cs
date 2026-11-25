@@ -13,26 +13,47 @@ namespace DeveloperControlCenter.Infrastructure.GitHub;
 
 public interface IGitHubHttpClientFactory { HttpClient CreateClient(); }
 
+internal sealed class GitHubRateLimitPauseRegistry(TimeProvider clock)
+{
+    private readonly ConcurrentDictionary<long, DateTimeOffset> _until = new();
+    public void Pause(long installationId, DateTimeOffset until) => _until.AddOrUpdate(installationId, until, (_, current) => current > until ? current : until);
+    public async Task WaitAsync(long installationId, CancellationToken ct)
+    {
+        while (_until.TryGetValue(installationId, out var until))
+        {
+            var delay = until - clock.GetUtcNow();
+            if (delay <= TimeSpan.Zero) { _until.TryRemove(new KeyValuePair<long, DateTimeOffset>(installationId, until)); return; }
+            await Task.Delay(delay, clock, ct);
+            _until.TryRemove(new KeyValuePair<long, DateTimeOffset>(installationId, until));
+            return;
+        }
+    }
+}
+
 public sealed class DefaultGitHubHttpClientFactory : IGitHubHttpClientFactory
 {
     public HttpClient CreateClient() => new(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false }) { Timeout = TimeSpan.FromSeconds(30) };
 }
 
-public sealed class GitHubRemoteClientFactory(TimeProvider timeProvider, IGitHubHttpClientFactory httpClientFactory) : IGitHubRemoteClientFactory
+public sealed class GitHubRemoteClientFactory(TimeProvider timeProvider, IGitHubHttpClientFactory httpClientFactory, int maxConcurrentHttpRequests = 8) : IGitHubRemoteClientFactory
 {
     private readonly ConcurrentDictionary<(long AppId, long InstallationId), CachedInstallationToken> _tokens = new();
+    private readonly ConcurrentDictionary<(long AppId, long InstallationId), SemaphoreSlim> _tokenGates = new();
     private readonly HttpClient _http = httpClientFactory.CreateClient();
+    private readonly SemaphoreSlim _httpGate = new(Math.Clamp(maxConcurrentHttpRequests, 1, 20), Math.Clamp(maxConcurrentHttpRequests, 1, 20));
+    private readonly GitHubRateLimitPauseRegistry _rateLimits = new(timeProvider);
 
     public IGitHubRemoteClient Create(long appId, long installationId, string privateKeyPem, Action<GitHubHttpAttempt>? diagnostics = null, string? correlationId = null) =>
-        new GitHubRemoteClient(_http, appId, installationId, privateKeyPem, timeProvider, _tokens, diagnostics, correlationId);
+        new GitHubRemoteClient(_http, _httpGate, _rateLimits, appId, installationId, privateKeyPem, timeProvider, _tokens, _tokenGates, diagnostics, correlationId);
 
     public void Invalidate(long appId, long installationId) => _tokens.TryRemove((appId, installationId), out _);
 
     internal sealed record CachedInstallationToken(string Value, DateTimeOffset ExpiresAtUtc);
 }
 
-internal sealed class GitHubRemoteClient(HttpClient http, long appId, long installationId, string privateKeyPem, TimeProvider timeProvider,
+internal sealed class GitHubRemoteClient(HttpClient http, SemaphoreSlim httpGate, GitHubRateLimitPauseRegistry rateLimits, long appId, long installationId, string privateKeyPem, TimeProvider timeProvider,
     ConcurrentDictionary<(long AppId, long InstallationId), GitHubRemoteClientFactory.CachedInstallationToken> tokens,
+    ConcurrentDictionary<(long AppId, long InstallationId), SemaphoreSlim> tokenGates,
     Action<GitHubHttpAttempt>? diagnostics, string? correlationId) : IGitHubRemoteClient
 {
     private const string ApiOrigin = "https://api.github.com";
@@ -128,6 +149,7 @@ internal sealed class GitHubRemoteClient(HttpClient http, long appId, long insta
         var method = request.Method; var url = request.RequestUri!; request.Dispose();
         for (var attempt = 0; attempt < 3; attempt++)
         {
+            await rateLimits.WaitAsync(installationId, cancellationToken);
             var token = await GetInstallationTokenAsync(cancellationToken);
             using var outgoing = new HttpRequestMessage(method, url);
             outgoing.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
@@ -139,13 +161,24 @@ internal sealed class GitHubRemoteClient(HttpClient http, long appId, long insta
             try { response = await SendHttpAsync(outgoing, cancellationToken); }
             catch (GitHubRemoteException ex)
             {
-                Notify(new(operation, repositoryId, method.Method, null, (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds, attempt + 1, "Failed", ex.Category, ex.PublicMessage, null, null, null, null, null, null, null));
-                throw new GitHubRemoteException(ex.State, ex.PublicMessage, ex.ResetAtUtc, ex, ex.Category, null, operation);
+                var retry = attempt < 2 && ex.Category is GitHubSyncErrorCategory.NetworkError or GitHubSyncErrorCategory.Timeout;
+                Notify(new(operation, repositoryId, method.Method, null, (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds, attempt + 1, retry ? "Retried" : "Failed", ex.Category, ex.PublicMessage, null, null, null, null, null, null, null));
+                if (!retry) throw new GitHubRemoteException(ex.State, ex.PublicMessage, ex.ResetAtUtc, ex, ex.Category, null, operation);
+                await Task.Delay(Backoff(attempt), timeProvider, cancellationToken);
+                continue;
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
                 Notify(new(operation, repositoryId, method.Method, null, (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds, attempt + 1, "Cancelled", GitHubSyncErrorCategory.Cancelled, "La operación fue cancelada.", null, null, null, null, null, null, null));
                 throw;
+            }
+            if (((int)response.StatusCode == 408 || (int)response.StatusCode >= 500) && attempt < 2)
+            {
+                var transient = ToRemoteException(response.StatusCode, response.Headers, [], operation);
+                Notify(Attempt(response, operation, repositoryId, attempt + 1, Stopwatch.GetElapsedTime(started), "Retried", transient.Category, transient.PublicMessage));
+                response.Dispose();
+                await Task.Delay(Backoff(attempt), timeProvider, cancellationToken);
+                continue;
             }
             if (response.StatusCode is not (HttpStatusCode.TooManyRequests or HttpStatusCode.Forbidden) || attempt == 2)
             {
@@ -178,18 +211,22 @@ internal sealed class GitHubRemoteClient(HttpClient http, long appId, long insta
                 Notify(Attempt(response, operation, repositoryId, attempt + 1, Stopwatch.GetElapsedTime(started), "Failed", GitHubSyncErrorCategory.PermissionDenied, "La instalación no tiene permisos suficientes o no tiene acceso al repositorio."));
                 return response;
             }
-            var delay = int.TryParse(secondary, out var seconds) ? TimeSpan.FromSeconds(Math.Clamp(seconds, 1, 60)) :
-                remaining == "0" && headersReset(response.Headers, out var reset) ? TimeSpan.FromSeconds(Math.Clamp((reset - timeProvider.GetUtcNow()).TotalSeconds, 1, 60)) :
-                isSecondaryLimit ? TimeSpan.FromMinutes(1) : TimeSpan.FromSeconds(attempt + 1);
+            var delay = GetRateLimitDelay(response.Headers, remaining, secondary, isSecondaryLimit);
+            rateLimits.Pause(installationId, timeProvider.GetUtcNow() + delay);
             Notify(Attempt(response, operation, repositoryId, attempt + 1, Stopwatch.GetElapsedTime(started), "Retried", isSecondaryLimit ? GitHubSyncErrorCategory.SecondaryRateLimit : GitHubSyncErrorCategory.PrimaryRateLimit, "GitHub aplicó un límite de solicitudes."));
-            response.Dispose(); await Task.Delay(delay, cancellationToken);
+            response.Dispose();
         }
         throw new GitHubRemoteException(GitHubConnectionState.RateLimited, "GitHub mantiene el límite de solicitudes.", category: GitHubSyncErrorCategory.PrimaryRateLimit, operation: operation);
     }
 
     private async Task<string> GetInstallationTokenAsync(CancellationToken cancellationToken)
     {
-        var key = (appId, installationId); var now = timeProvider.GetUtcNow();
+        var key = (appId, installationId);
+        var tokenGate = tokenGates.GetOrAdd(key, static _ => new SemaphoreSlim(1, 1));
+        await tokenGate.WaitAsync(cancellationToken);
+        try
+        {
+        var now = timeProvider.GetUtcNow();
         if (tokens.TryGetValue(key, out var cached) && cached.ExpiresAtUtc > now.AddMinutes(5)) return cached.Value;
         var jwt = GitHubAppJwt.Create(appId, privateKeyPem, now);
         using var request = new HttpRequestMessage(HttpMethod.Post, $"{ApiOrigin}/app/installations/{installationId}/access_tokens");
@@ -209,6 +246,13 @@ internal sealed class GitHubRemoteClient(HttpClient http, long appId, long insta
         {
             var exception = ToRemoteException(response.StatusCode, response.Headers, body, "CreateInstallationToken");
             Notify(Attempt(response, "CreateInstallationToken", null, 1, Stopwatch.GetElapsedTime(started), "Failed", exception.Category, exception.PublicMessage));
+            if (exception.Category is GitHubSyncErrorCategory.PrimaryRateLimit or GitHubSyncErrorCategory.SecondaryRateLimit)
+            {
+                var remaining = Header(response.Headers, "X-RateLimit-Remaining");
+                var retryAfter = Header(response.Headers, "Retry-After");
+                var secondary = Encoding.UTF8.GetString(body).Contains("secondary rate limit", StringComparison.OrdinalIgnoreCase);
+                rateLimits.Pause(installationId, timeProvider.GetUtcNow() + GetRateLimitDelay(response.Headers, remaining, retryAfter, secondary));
+            }
             throw exception;
         }
         Notify(Attempt(response, "CreateInstallationToken", null, 1, Stopwatch.GetElapsedTime(started), "Succeeded", null, null));
@@ -217,6 +261,8 @@ internal sealed class GitHubRemoteClient(HttpClient http, long appId, long insta
         if (!DateTimeOffset.TryParse(GetString(json.RootElement, "expires_at"), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var expiration)) throw new GitHubRemoteException(GitHubConnectionState.Error, "GitHub devolvió expiración de token inválida.");
         tokens[key] = new GitHubRemoteClientFactory.CachedInstallationToken(value, expiration);
         return value;
+        }
+        finally { tokenGate.Release(); }
     }
 
     private static string ValidateApiUrl(string value)
@@ -253,6 +299,7 @@ internal sealed class GitHubRemoteClient(HttpClient http, long appId, long insta
             status == HttpStatusCode.NotFound ? GitHubSyncErrorCategory.NotFoundOrInaccessible :
             status == HttpStatusCode.Conflict && operation == "ListCommits" && bodyText.Contains("git repository is empty", StringComparison.OrdinalIgnoreCase) ? GitHubSyncErrorCategory.EmptyRepository :
             status == HttpStatusCode.UnprocessableEntity ? GitHubSyncErrorCategory.ValidationError :
+            status == HttpStatusCode.RequestTimeout ? GitHubSyncErrorCategory.Timeout :
             (int)status >= 500 ? GitHubSyncErrorCategory.RemoteServiceError : GitHubSyncErrorCategory.Unknown;
         var state = status == HttpStatusCode.Unauthorized ? GitHubConnectionState.InvalidCredentials :
             category is GitHubSyncErrorCategory.PrimaryRateLimit or GitHubSyncErrorCategory.SecondaryRateLimit || status == HttpStatusCode.TooManyRequests ? GitHubConnectionState.RateLimited :
@@ -282,6 +329,14 @@ internal sealed class GitHubRemoteClient(HttpClient http, long appId, long insta
         if (int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var seconds)) return seconds >= 0 ? seconds : null;
         return DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var date) ? Math.Max(0, (int)(date - DateTimeOffset.UtcNow).TotalSeconds) : null;
     }
+    private TimeSpan GetRateLimitDelay(HttpResponseHeaders headers, string? remaining, string? retryAfter, bool secondary)
+    {
+        if (int.TryParse(retryAfter, NumberStyles.None, CultureInfo.InvariantCulture, out var seconds)) return TimeSpan.FromSeconds(Math.Max(1, seconds));
+        if (DateTimeOffset.TryParse(retryAfter, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var retryAt)) return retryAt > timeProvider.GetUtcNow() ? retryAt - timeProvider.GetUtcNow() : TimeSpan.FromSeconds(1);
+        if (remaining == "0" && headersReset(headers, out var reset)) return reset > timeProvider.GetUtcNow() ? reset - timeProvider.GetUtcNow() : TimeSpan.FromSeconds(1);
+        return secondary ? TimeSpan.FromMinutes(1) : TimeSpan.FromSeconds(2);
+    }
+    private static TimeSpan Backoff(int attempt) => TimeSpan.FromMilliseconds(Math.Min(5000, 250 * Math.Pow(2, attempt)) + Random.Shared.Next(0, 251));
     private static string? LimitHeader(string? value, int max) => string.IsNullOrWhiteSpace(value) ? null : value.Length <= max ? value : value[..max];
 
     private static string? GetString(JsonElement parent, string property) => parent.ValueKind == JsonValueKind.Object && parent.TryGetProperty(property, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
@@ -298,9 +353,14 @@ internal sealed class GitHubRemoteClient(HttpClient http, long appId, long insta
 
     private async Task<HttpResponseMessage> SendHttpAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
-        try { return await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken); }
+        await httpGate.WaitAsync(cancellationToken);
+        // Keep the global permit until the response body is buffered as well as the headers.
+        // Otherwise several large bodies could download concurrently after the gate is released.
+        try { return await http.SendAsync(request, HttpCompletionOption.ResponseContentRead, cancellationToken); }
         catch (HttpRequestException ex) { throw new GitHubRemoteException(GitHubConnectionState.Offline, "No se pudo establecer conexión con GitHub.", innerException: ex, category: GitHubSyncErrorCategory.NetworkError); }
+        catch (IOException ex) { throw new GitHubRemoteException(GitHubConnectionState.Offline, "Se interrumpió la respuesta de GitHub.", innerException: ex, category: GitHubSyncErrorCategory.NetworkError); }
         catch (TaskCanceledException ex) when (!cancellationToken.IsCancellationRequested) { throw new GitHubRemoteException(GitHubConnectionState.Offline, "La solicitud a GitHub excedió el tiempo permitido.", innerException: ex, category: GitHubSyncErrorCategory.Timeout); }
+        finally { httpGate.Release(); }
     }
 
     private static async Task<byte[]> ReadResponseBodyAsync(HttpResponseMessage response, CancellationToken cancellationToken)

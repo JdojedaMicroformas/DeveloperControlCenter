@@ -1,6 +1,8 @@
 using System.Security.Cryptography;
 using System.Diagnostics;
 using System.Text.RegularExpressions;
+using System.Collections.Concurrent;
+using System.Threading.Channels;
 using DeveloperControlCenter.Application.GitHub;
 using DeveloperControlCenter.Domain;
 using DeveloperControlCenter.Infrastructure.Persistence;
@@ -9,10 +11,11 @@ using Microsoft.EntityFrameworkCore;
 namespace DeveloperControlCenter.Infrastructure.GitHub;
 
 public sealed class GitHubApplicationService(ControlCenterDbContext database, IGitHubPrivateKeyStore keyStore,
-    IGitHubRemoteClientFactory remoteFactory, TimeProvider timeProvider) : IGitHubApplicationService
+    IGitHubRemoteClientFactory remoteFactory, TimeProvider timeProvider, int maxConcurrentRepositories = 3) : IGitHubApplicationService
 {
     private static readonly Regex JiraKeyPattern = new(@"(?<![A-Z0-9])([A-Z][A-Z0-9]+-\d{1,10})(?![A-Z0-9])", RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
     private static readonly Regex SecretPattern = new(@"\b(?:gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,})\b|\b(?:access[_-]?token|password|secret)\s*[:=]\s*[^\s,;]+|-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----", RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase, TimeSpan.FromMilliseconds(100));
+    private readonly int _repositoryConcurrency = Math.Clamp(maxConcurrentRepositories, 1, 5);
 
     public async Task<IReadOnlyList<GitHubInstallationView>> GetInstallationsAsync(CancellationToken cancellationToken)
     {
@@ -257,19 +260,31 @@ public sealed class GitHubApplicationService(ControlCenterDbContext database, IG
         }
 
         var attempts = new Dictionary<(long? RepositoryId, string Operation), OperationAccumulator>();
+        var attemptsGate = new object();
+        var httpRequestCount = 0;
         void Record(GitHubHttpAttempt attempt)
         {
-            var key = (attempt.GitHubRepositoryId, attempt.Operation);
-            if (!attempts.TryGetValue(key, out var value)) attempts[key] = value = new OperationAccumulator(attempt.Operation, attempt.GitHubRepositoryId, attempt.HttpMethod);
-            value.Add(attempt); run.HttpRequestCount++;
+            lock (attemptsGate)
+            {
+                var key = (attempt.GitHubRepositoryId, attempt.Operation);
+                if (!attempts.TryGetValue(key, out var value)) attempts[key] = value = new OperationAccumulator(attempt.Operation, attempt.GitHubRepositoryId, attempt.HttpMethod);
+                value.Add(attempt); Interlocked.Increment(ref httpRequestCount);
+            }
         }
         void Flush(long? repositoryId)
         {
-            foreach (var pair in attempts.Where(x => x.Key.RepositoryId == repositoryId).ToArray()) { database.GitHubSyncOperationResults.Add(pair.Value.ToEntity(run.Id)); attempts.Remove(pair.Key); }
+            lock (attemptsGate)
+                foreach (var pair in attempts.Where(x => x.Key.RepositoryId == repositoryId).ToArray()) { database.GitHubSyncOperationResults.Add(pair.Value.ToEntity(run.Id)); attempts.Remove(pair.Key); }
         }
-        void FlushAll() { Flush(null); foreach (var repoId in attempts.Keys.Select(x => x.RepositoryId).Distinct().ToArray()) Flush(repoId); }
-        void AddFailure(long? repoId, string operation, GitHubSyncErrorCategory category, string message) =>
-            attempts[(repoId, operation)] = OperationAccumulator.Failure(operation, repoId, "LOCAL", category, message, null);
+        void FlushAll()
+        {
+            lock (attemptsGate)
+                foreach (var pair in attempts.ToArray()) { database.GitHubSyncOperationResults.Add(pair.Value.ToEntity(run.Id)); attempts.Remove(pair.Key); }
+        }
+        void AddFailure(long? repoId, string operation, GitHubSyncErrorCategory category, string message)
+        {
+            lock (attemptsGate) attempts[(repoId, operation)] = OperationAccumulator.Failure(operation, repoId, "LOCAL", category, message, null);
+        }
 
         var targetSet = targetIds?.ToHashSet();
         var itemCount = 0;
@@ -355,37 +370,67 @@ public sealed class GitHubApplicationService(ControlCenterDbContext database, IG
             }
             await database.SaveChangesAsync(cancellationToken);
 
-            foreach (var remote in remoteRepositories)
+            var fetchChannel = Channel.CreateBounded<(RemoteGitHubRepository Repository, IReadOnlyList<RemoteGitHubItem>? Items, GitHubRemoteException? Error)>(
+                new BoundedChannelOptions(_repositoryConcurrency) { SingleReader = true, SingleWriter = false, FullMode = BoundedChannelFullMode.Wait });
+            using var fetchCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            async Task ProduceRepositoryFetchesAsync()
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                var cachedRepository = await database.GitHubRepositories.Include(x => x.LocalLinks).SingleAsync(x => x.GitHubId == remote.Id && x.InstallationId == id, cancellationToken);
                 try
                 {
-                    var items = await client.GetRepositoryItemsAsync(remote.Owner, remote.Name, cancellationToken, remote.Id);
-                    var now = timeProvider.GetUtcNow();
-                    foreach (var item in items)
+                    await Parallel.ForEachAsync(remoteRepositories, new ParallelOptions { MaxDegreeOfParallelism = _repositoryConcurrency, CancellationToken = fetchCancellation.Token }, async (remote, ct) =>
                     {
-                        var cached = await database.GitHubItems.SingleOrDefaultAsync(x => x.GitHubRepositoryId == remote.Id && x.Kind == item.Kind && x.ExternalKey == item.Key, cancellationToken);
-                        if (cached is null) { cached = new GitHubItem { GitHubRepositoryId = remote.Id, Kind = item.Kind, ExternalKey = item.Key }; database.GitHubItems.Add(cached); }
-                        cached.Title = SafeText(item.Title, 1000); cached.State = Limit(item.State, 100); cached.Sha = Limit(item.Sha, 128); cached.Branch = SafeText(item.Branch, 512); cached.Url = Limit(item.Url, 2048); cached.RemoteUpdatedAtUtc = item.UpdatedAtUtc; cached.SyncedAtUtc = now; cached.IsStale = false; itemCount++;
-                    }
-                    cachedRepository.SyncedAtUtc = now; cachedRepository.LastSuccessfulSyncAtUtc = now; cachedRepository.LastError = null; cachedRepository.LastErrorAtUtc = null;
-                    await DiscoverJiraSuggestionsAsync(cachedRepository.GitHubId, items, cancellationToken);
-                    run.RepositoriesSucceeded++;
+                        IReadOnlyList<RemoteGitHubItem>? items = null; GitHubRemoteException? error = null;
+                        try { items = await client.GetRepositoryItemsAsync(remote.Owner, remote.Name, ct, remote.Id); }
+                        catch (GitHubRemoteException ex) { error = ex; }
+                        await fetchChannel.Writer.WriteAsync((remote, items, error), ct);
+                    });
+                    fetchChannel.Writer.TryComplete();
                 }
-                catch (GitHubRemoteException ex)
+                catch (Exception exception) { fetchChannel.Writer.TryComplete(exception); throw; }
+            }
+            var producer = ProduceRepositoryFetchesAsync();
+            try
+            {
+                await foreach (var fetched in fetchChannel.Reader.ReadAllAsync(cancellationToken))
                 {
-                    run.RepositoriesFailed++; cachedRepository.LastError = ex.PublicMessage; cachedRepository.LastErrorAtUtc = timeProvider.GetUtcNow();
-                    await database.GitHubItems.Where(x => x.GitHubRepositoryId == remote.Id).ExecuteUpdateAsync(update => update.SetProperty(x => x.IsStale, true), cancellationToken);
-                    installation.RateLimitResetAtUtc = ex.ResetAtUtc ?? installation.RateLimitResetAtUtc;
-                    if (ex.State is GitHubConnectionState.InvalidCredentials or GitHubConnectionState.InsufficientPermissions)
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var remote = fetched.Repository;
+                    var cachedRepository = await database.GitHubRepositories.Include(x => x.LocalLinks).SingleAsync(x => x.GitHubId == remote.Id && x.InstallationId == id, cancellationToken);
+                    try
                     {
-                        installation.State = ex.State;
-                        installation.LastError = ex.PublicMessage;
+                        if (fetched.Error is not null) throw fetched.Error;
+                        var items = fetched.Items ?? throw new GitHubRemoteException(GitHubConnectionState.Error, "No se recibió un resultado de la consulta remota.");
+                        var now = timeProvider.GetUtcNow();
+                        foreach (var item in items)
+                        {
+                            var cached = await database.GitHubItems.SingleOrDefaultAsync(x => x.GitHubRepositoryId == remote.Id && x.Kind == item.Kind && x.ExternalKey == item.Key, cancellationToken);
+                            if (cached is null) { cached = new GitHubItem { GitHubRepositoryId = remote.Id, Kind = item.Kind, ExternalKey = item.Key }; database.GitHubItems.Add(cached); }
+                            cached.Title = SafeText(item.Title, 1000); cached.State = Limit(item.State, 100); cached.Sha = Limit(item.Sha, 128); cached.Branch = SafeText(item.Branch, 512); cached.Url = Limit(item.Url, 2048); cached.RemoteUpdatedAtUtc = item.UpdatedAtUtc; cached.SyncedAtUtc = now; cached.IsStale = false; itemCount++;
+                        }
+                        cachedRepository.SyncedAtUtc = now; cachedRepository.LastSuccessfulSyncAtUtc = now; cachedRepository.LastError = null; cachedRepository.LastErrorAtUtc = null;
+                        await DiscoverJiraSuggestionsAsync(cachedRepository.GitHubId, items, cancellationToken);
+                        run.RepositoriesSucceeded++;
                     }
-                    EnsureFailure(attempts, remote.Id, ex);
+                    catch (GitHubRemoteException ex)
+                    {
+                        run.RepositoriesFailed++; cachedRepository.LastError = ex.PublicMessage; cachedRepository.LastErrorAtUtc = timeProvider.GetUtcNow();
+                        await database.GitHubItems.Where(x => x.GitHubRepositoryId == remote.Id).ExecuteUpdateAsync(update => update.SetProperty(x => x.IsStale, true), cancellationToken);
+                        installation.RateLimitResetAtUtc = ex.ResetAtUtc ?? installation.RateLimitResetAtUtc;
+                        if (ex.State is GitHubConnectionState.InvalidCredentials or GitHubConnectionState.InsufficientPermissions)
+                        {
+                            installation.State = ex.State;
+                            installation.LastError = ex.PublicMessage;
+                        }
+                        lock (attemptsGate) EnsureFailure(attempts, remote.Id, ex);
+                    }
+                    Flush(remote.Id); run.ItemsProcessed = itemCount; run.HttpRequestCount = Volatile.Read(ref httpRequestCount); await database.SaveChangesAsync(cancellationToken);
                 }
-                Flush(remote.Id); run.ItemsProcessed = itemCount; await database.SaveChangesAsync(cancellationToken);
+            }
+            finally
+            {
+                fetchCancellation.Cancel();
+                try { await producer; }
+                catch (OperationCanceledException) when (fetchCancellation.IsCancellationRequested) { }
             }
 
             var hasFailures = run.RepositoriesFailed > 0;
@@ -426,6 +471,24 @@ public sealed class GitHubApplicationService(ControlCenterDbContext database, IG
                 }
             }
             catch (DbUpdateException) { /* The local store is unavailable; the failed run remains diagnosable as incomplete. */ }
+            throw;
+        }
+        catch (Exception)
+        {
+            const string safeMessage = "La sincronización se interrumpió por un error interno; la caché confirmada anteriormente se conserva.";
+            database.ChangeTracker.Clear();
+            try
+            {
+                var persistedRun = await database.GitHubSyncRuns.SingleOrDefaultAsync(x => x.Id == run.Id, CancellationToken.None);
+                if (persistedRun is not null && persistedRun.State == GitHubSyncRunState.Running)
+                {
+                    persistedRun.State = GitHubSyncRunState.Failed; persistedRun.SafeMessage = safeMessage;
+                    persistedRun.CompletedAtUtc = timeProvider.GetUtcNow(); persistedRun.DurationMilliseconds = (long)timer.Elapsed.TotalMilliseconds;
+                    database.GitHubSyncOperationResults.Add(OperationAccumulator.Failure("Unexpected", null, "LOCAL", GitHubSyncErrorCategory.Unknown, safeMessage, null).ToEntity(run.Id));
+                    await database.SaveChangesAsync(CancellationToken.None);
+                }
+            }
+            catch (DbUpdateException) { /* Preserve the confirmed cache; startup recovery will mark an incomplete run. */ }
             throw;
         }
     }

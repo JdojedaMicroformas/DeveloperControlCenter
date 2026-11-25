@@ -13,6 +13,8 @@ export type SyncOperationPage = { items: SyncOperation[]; page: number; pageSize
 export type SyncSummary = { installationId: string; runs: number; partialRuns: number; failedRuns: number; repositoriesFailed: number; httpRequests: number; errorsByCategory: Record<string, number> }
 export type SyncStatus = { installationId: string; connectionState: string; lastConnectionCheckAtUtc: string | null; latestGlobalSyncState: string | null; lastGlobalSyncAttemptAtUtc: string | null; lastGlobalSyncSuccessAtUtc: string | null; latestSelectiveRecoveryState: string | null; lastSelectiveRecoveryAtUtc: string | null; staleRepositoryCount: number; isRunning: boolean; rateLimitResetAtUtc: string | null }
 export type RecoveryResult = { installationId: string; runId: string; state: string; repositoriesRequested: number; repositoriesSucceeded: number; repositoriesFailed: number; itemsProcessed: number; hasStaleRepositories: boolean; completedAtUtc: string; message: string | null }
+export type SyncJob = { jobId: string; installationId: string; runId: string | null; mode: string; state: string; requestedAtUtc: string; startedAtUtc: string | null; completedAtUtc: string | null; result: RecoveryResult | null; message: string | null }
+export type SyncJobStatus = { job: SyncJob; progress: SyncRun | null }
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, { ...init, headers: { 'Content-Type': 'application/json', ...init?.headers } })
@@ -27,6 +29,11 @@ export const githubApi = {
   remove: (id: string) => request<void>(`/api/github/installations/${id}`, { method: 'DELETE' }),
   test: (id: string) => request<Installation>(`/api/github/installations/${id}/test`, { method: 'POST' }),
   sync: (id: string) => request<{ repositories: number; items: number; isStale: boolean; message: string | null }>(`/api/github/installations/${id}/sync`, { method: 'POST' }),
+  startSync: (id: string, mode: string, repositoryIds?: number[]) => request<SyncJob>(`/api/github/installations/${id}/sync-jobs/${mode}`, { method: 'POST', body: JSON.stringify({ gitHubRepositoryIds: repositoryIds ?? [] }) }),
+  startProjectSync: (id: string, projectId: string) => request<SyncJob>(`/api/github/installations/${id}/projects/${projectId}/sync-jobs`, { method: 'POST' }),
+  syncJob: (jobId: string) => request<SyncJobStatus>(`/api/github/sync-jobs/${jobId}`),
+  activeSyncJob: (id: string) => request<SyncJobStatus | undefined>(`/api/github/installations/${id}/sync-jobs/active`),
+  cancelSyncJob: (jobId: string) => request<void>(`/api/github/sync-jobs/${jobId}/cancel`, { method: 'POST' }),
   discover: (id: string) => request<{ repositoriesAvailable: number; repositoriesUnavailable: number; state: string; message: string | null }>(`/api/github/installations/${id}/discover`, { method: 'POST' }),
   syncMonitored: (id: string) => request<RecoveryResult>(`/api/github/installations/${id}/sync-monitored`, { method: 'POST' }),
   syncSelected: (id: string, gitHubRepositoryIds: number[]) => request<RecoveryResult>(`/api/github/installations/${id}/sync-selected`, { method: 'POST', body: JSON.stringify({ gitHubRepositoryIds }) }),

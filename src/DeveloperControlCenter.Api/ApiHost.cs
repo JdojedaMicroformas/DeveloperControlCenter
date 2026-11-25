@@ -84,8 +84,15 @@ public static class ApiHost
         builder.Services.AddScoped<IJiraApplicationService, JiraApplicationService>();
         builder.Services.AddHostedService<JiraSyncScheduler>();
         builder.Services.AddSingleton<IGitHubPrivateKeyStore, WindowsGitHubPrivateKeyStore>();
-        builder.Services.AddSingleton<IGitHubRemoteClientFactory, GitHubRemoteClientFactory>();
-        builder.Services.AddScoped<IGitHubApplicationService, GitHubApplicationService>();
+        builder.Services.AddSingleton<IGitHubRemoteClientFactory>(services => new GitHubRemoteClientFactory(
+            services.GetRequiredService<TimeProvider>(), services.GetRequiredService<IGitHubHttpClientFactory>(),
+            Math.Clamp(services.GetRequiredService<IConfiguration>().GetValue("GitHubSync:MaxConcurrentHttpRequests", 8), 1, 20)));
+        builder.Services.AddScoped<IGitHubApplicationService>(services => new GitHubApplicationService(
+            services.GetRequiredService<ControlCenterDbContext>(), services.GetRequiredService<IGitHubPrivateKeyStore>(),
+            services.GetRequiredService<IGitHubRemoteClientFactory>(), services.GetRequiredService<TimeProvider>(),
+            Math.Clamp(services.GetRequiredService<IConfiguration>().GetValue("GitHubSync:MaxConcurrentRepositories", 3), 1, 5)));
+        builder.Services.AddSingleton<GitHubSyncJobQueue>();
+        builder.Services.AddHostedService(services => services.GetRequiredService<GitHubSyncJobQueue>());
         builder.Services.AddScoped<IDeploymentService, EfDeploymentService>();
         builder.Services.AddSingleton<ISqlScriptSourceReader, LocalSqlScriptSourceReader>();
         builder.Services.AddScoped<ISqlScriptApplicationService, EfSqlScriptApplicationService>();

@@ -9,6 +9,44 @@ public static class GitHubEndpoints
     public static IEndpointRouteBuilder MapGitHubEndpoints(this IEndpointRouteBuilder routes)
     {
         var github = routes.MapGroup("/api/github").WithTags("GitHub read-only");
+        github.MapPost("/installations/{id:guid}/sync-jobs/{mode}", (Guid id, string mode, GitHubRecoveryRequest? request, GitHubSyncJobQueue queue) =>
+        {
+            var normalized = mode switch { "full" => "Full", "discover" => "Discovery", "monitored" => "Monitored", "selected" => "Selected", "retry-selected" => "RetrySelected", "retry-stale" => "RetryStale", _ => null };
+            if (normalized is null) return Results.BadRequest(new { message = "Modo de sincronización no válido." });
+            var ids = request?.GitHubRepositoryIds ?? [];
+            if (normalized is "Selected" or "RetrySelected" && (ids.Count is 0 or > 300 || ids.Any(value => value <= 0))) return Results.BadRequest(new { message = "Selecciona entre 1 y 300 repositorios válidos." });
+            try
+            {
+                var job = queue.Enqueue(new GitHubSyncJobRequest(id, normalized, ids));
+                return Results.Accepted($"/api/github/sync-jobs/{job.JobId}", job);
+            }
+            catch (GitHubSyncConflictException ex) { return Results.Conflict(new { message = ex.Message }); }
+            catch (GitHubSyncQueueFullException ex) { return Results.Problem(ex.Message, statusCode: StatusCodes.Status503ServiceUnavailable); }
+        });
+        github.MapPost("/installations/{id:guid}/projects/{projectId:guid}/sync-jobs", (Guid id, Guid projectId, GitHubSyncJobQueue queue) =>
+        {
+            try
+            {
+                var job = queue.Enqueue(new GitHubSyncJobRequest(id, "Project", ProjectId: projectId));
+                return Results.Accepted($"/api/github/sync-jobs/{job.JobId}", job);
+            }
+            catch (GitHubSyncConflictException ex) { return Results.Conflict(new { message = ex.Message }); }
+            catch (GitHubSyncQueueFullException ex) { return Results.Problem(ex.Message, statusCode: StatusCodes.Status503ServiceUnavailable); }
+        });
+        github.MapGet("/sync-jobs/{jobId:guid}", async (Guid jobId, GitHubSyncJobQueue queue, IGitHubApplicationService service, CancellationToken ct) =>
+        {
+            if (!queue.TryGet(jobId, out var job) || job is null) return Results.NotFound();
+            var run = await FindJobRunAsync(job, service, ct);
+            return Results.Ok(new { job, progress = run });
+        });
+        github.MapGet("/installations/{id:guid}/sync-jobs/active", async (Guid id, GitHubSyncJobQueue queue, IGitHubApplicationService service, CancellationToken ct) =>
+        {
+            var job = queue.GetActive(id);
+            if (job is null) return Results.NoContent();
+            var run = await FindJobRunAsync(job, service, ct);
+            return Results.Ok(new { job, progress = run });
+        });
+        github.MapPost("/sync-jobs/{jobId:guid}/cancel", (Guid jobId, GitHubSyncJobQueue queue) => queue.Cancel(jobId) ? Results.NoContent() : Results.Conflict(new { message = "La ejecución ya terminó o no existe." }));
         github.MapGet("/installations", async (IGitHubApplicationService service, CancellationToken ct) => Results.Ok(await service.GetInstallationsAsync(ct)));
         github.MapPost("/installations", async (GitHubInstallationInput input, IGitHubApplicationService service, CancellationToken ct) =>
         {
@@ -171,4 +209,12 @@ public static class GitHubEndpoints
         GitHubConnectionState.Offline => StatusCodes.Status503ServiceUnavailable,
         _ => StatusCodes.Status502BadGateway
     });
+
+    private static async Task<GitHubSyncRunView?> FindJobRunAsync(GitHubSyncJobView job, IGitHubApplicationService service, CancellationToken ct)
+    {
+        if (job.RunId is Guid runId) return await service.GetSyncRunAsync(runId, ct);
+        if (job.StartedAtUtc is null) return null;
+        var latest = await service.GetSyncRunsAsync(job.InstallationId, 1, 3, ct);
+        return latest.FirstOrDefault(run => run.StartedAtUtc >= job.RequestedAtUtc.AddSeconds(-2));
+    }
 }

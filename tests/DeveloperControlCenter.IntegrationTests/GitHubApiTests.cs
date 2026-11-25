@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
+using System.Diagnostics;
 using DeveloperControlCenter.Application.GitHub;
 using DeveloperControlCenter.Domain;
 using DeveloperControlCenter.Infrastructure.GitHub;
@@ -18,6 +19,88 @@ namespace DeveloperControlCenter.IntegrationTests;
 
 public sealed class GitHubApiTests
 {
+    private readonly Xunit.Abstractions.ITestOutputHelper _output;
+    public GitHubApiTests(Xunit.Abstractions.ITestOutputHelper output) => _output = output;
+
+    [Fact]
+    public async Task Synthetic276RepositoryConcurrencyBenchmarkReportsRepeatedMeasurements()
+    {
+        var rows = new List<(int Concurrency, long Milliseconds, long PeakWorkingSetBytes, int HttpRequests, int MaxRepositoryConcurrency)>();
+        foreach (var concurrency in new[] { 1, 2, 3, 5 })
+        foreach (var repetition in Enumerable.Range(1, 3))
+        {
+            var remote = new FakeRemote { RepositoryCount = 276, RepositoryItemsDelay = TimeSpan.FromMilliseconds(8) };
+            var attempts = 0;
+            var client = remote.Create(1, repetition, "synthetic", _ => Interlocked.Increment(ref attempts));
+            using var process = Process.GetCurrentProcess();
+            long peakMemory = process.WorkingSet64;
+            using var sampleStop = new CancellationTokenSource();
+            var sampler = Task.Run(async () =>
+            {
+                while (!sampleStop.IsCancellationRequested)
+                {
+                    process.Refresh(); InterlockedExtensions.Max(ref peakMemory, process.WorkingSet64);
+                    try { await Task.Delay(20, sampleStop.Token); } catch (OperationCanceledException) { break; }
+                }
+            });
+            var timer = Stopwatch.StartNew();
+            var repositories = await client.GetInstallationRepositoriesAsync(CancellationToken.None);
+            var itemCount = 0;
+            await Parallel.ForEachAsync(repositories, new ParallelOptions { MaxDegreeOfParallelism = concurrency }, async (repository, ct) =>
+            {
+                var items = await client.GetRepositoryItemsAsync(repository.Owner, repository.Name, ct, repository.Id);
+                Interlocked.Add(ref itemCount, items.Count);
+            });
+            timer.Stop(); sampleStop.Cancel(); await sampler;
+            Assert.Equal(276, repositories.Count); Assert.Equal(828, itemCount);
+            rows.Add((concurrency, timer.ElapsedMilliseconds, peakMemory, attempts, remote.MaxConcurrentRepositoryReads));
+        }
+
+        foreach (var group in rows.GroupBy(row => row.Concurrency).OrderBy(group => group.Key))
+        {
+            var values = group.Select(row => row.Milliseconds).Order().ToArray();
+            _output.WriteLine($"Concurrency={group.Key}; duration_ms=[{string.Join(',', values)}]; median_ms={values[1]}; range_ms={values[^1] - values[0]}; peak_ws_bytes={group.Max(row => row.PeakWorkingSetBytes)}; HTTP={string.Join(',', group.Select(row => row.HttpRequests))}; max_repo_concurrency={group.Max(row => row.MaxRepositoryConcurrency)}");
+            Assert.All(group, row => Assert.InRange(row.MaxRepositoryConcurrency, 1, group.Key));
+            Assert.All(group, row => Assert.Equal(277, row.HttpRequests));
+        }
+    }
+
+    [Fact]
+    public async Task BackgroundSyncReturnsAcceptedAndExposesQueryableProgressAndCancellation()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"dcc-github-jobs-{Guid.NewGuid():N}"); Directory.CreateDirectory(directory);
+        var remote = new FakeRemote { RepositoryCount = 20, RepositoryItemsDelay = TimeSpan.FromMilliseconds(10) };
+        try
+        {
+            using var factory = new GitHubApiFactory(Path.Combine(directory, "api.db"), remote);
+            using var client = factory.CreateClient();
+            using var rsa = RSA.Create(2048);
+            using var created = await client.PostAsJsonAsync("/api/github/installations", new GitHubInstallationInput("Background", 1, 2, rsa.ExportRSAPrivateKeyPem()));
+            created.EnsureSuccessStatusCode();
+            using var saved = System.Text.Json.JsonDocument.Parse(await created.Content.ReadAsStringAsync());
+            var installationId = saved.RootElement.GetProperty("id").GetGuid();
+            using var accepted = await client.PostAsJsonAsync($"/api/github/installations/{installationId}/sync-jobs/full", new { });
+            Assert.Equal(HttpStatusCode.Accepted, accepted.StatusCode);
+            using var queued = System.Text.Json.JsonDocument.Parse(await accepted.Content.ReadAsStringAsync());
+            var jobId = queued.RootElement.GetProperty("jobId").GetGuid();
+            Assert.Equal("Full", queued.RootElement.GetProperty("mode").GetString());
+            var deadline = DateTimeOffset.UtcNow.AddSeconds(10);
+            string statusBody = "{}";
+            while (DateTimeOffset.UtcNow < deadline)
+            {
+                statusBody = await (await client.GetAsync($"/api/github/sync-jobs/{jobId}")).Content.ReadAsStringAsync();
+                using var statusCheck = System.Text.Json.JsonDocument.Parse(statusBody);
+                if (statusCheck.RootElement.GetProperty("job").GetProperty("state").GetString() is "Succeeded" or "PartialSuccess" or "Failed") break;
+                await Task.Delay(25);
+            }
+            using var status = System.Text.Json.JsonDocument.Parse(statusBody);
+            Assert.Equal("Succeeded", status.RootElement.GetProperty("job").GetProperty("state").GetString());
+            Assert.NotEqual(Guid.Empty, status.RootElement.GetProperty("progress").GetProperty("id").GetGuid());
+            Assert.True(remote.MaxConcurrentRepositoryReads is > 1 and <= 3);
+        }
+        finally { Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); if (Directory.Exists(directory)) Directory.Delete(directory, true); }
+    }
+
     [Fact]
     public async Task PartialRepositoryFailurePreservesPreviousSuccessfulSyncTimestampAndCache()
     {
@@ -537,11 +620,12 @@ public sealed class GitHubApiTests
         return value.ValueKind == System.Text.Json.JsonValueKind.Null ? null : value.GetDateTimeOffset();
     }
 
-    private sealed class GitHubApiFactory(string path, FakeRemote remote, TimeProvider? timeProvider = null) : WebApplicationFactory<Program>
+    private sealed class GitHubApiFactory(string path, FakeRemote remote, TimeProvider? timeProvider = null, int maxConcurrentRepositories = 3) : WebApplicationFactory<Program>
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
             TestingSqliteDatabase.ConfigureHost(builder, path);
+            builder.ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(new Dictionary<string, string?> { ["GitHubSync:MaxConcurrentRepositories"] = maxConcurrentRepositories.ToString(System.Globalization.CultureInfo.InvariantCulture) }));
             builder.ConfigureLogging(logging => logging.ClearProviders());
             builder.ConfigureServices(services =>
             {
@@ -563,9 +647,16 @@ public sealed class GitHubApiTests
     private sealed class FakeRemote : IGitHubRemoteClientFactory, IGitHubRemoteClient
     {
         private Action<GitHubHttpAttempt>? _diagnostics;
+        private readonly object _requestedIdsLock = new();
+        private int _requestCount;
+        public int RequestCount => Volatile.Read(ref _requestCount);
         public bool IsOffline { get; set; }
         public bool FailRepositoryItems { get; set; }
         public int RepositoryCount { get; set; } = 1;
+        public TimeSpan RepositoryItemsDelay { get; set; }
+        private int _activeRepositoryReads;
+        private int _maxConcurrentRepositoryReads;
+        public int MaxConcurrentRepositoryReads => Volatile.Read(ref _maxConcurrentRepositoryReads);
         public HashSet<long> FailRepositoryIds { get; set; } = [];
         public HashSet<long> ExcludedRepositoryIds { get; set; } = [];
         public Dictionary<long, string> RemoteNames { get; } = [];
@@ -573,7 +664,7 @@ public sealed class GitHubApiTests
         public HashSet<long> RequestedRepositoryIds { get; } = [];
         public TaskCompletionSource? RepositoryListGate { get; set; }
         public TaskCompletionSource RepositoryListEntered { get; set; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public IGitHubRemoteClient Create(long appId, long installationId, string privateKeyPem, Action<GitHubHttpAttempt>? diagnostics = null, string? correlationId = null) { _diagnostics = diagnostics; return this; }
+        public IGitHubRemoteClient Create(long appId, long installationId, string privateKeyPem, Action<GitHubHttpAttempt>? diagnostics = null, string? correlationId = null) { _diagnostics = attempt => { Interlocked.Increment(ref _requestCount); diagnostics?.Invoke(attempt); }; return this; }
         public async Task<IReadOnlyList<RemoteGitHubRepository>> GetInstallationRepositoriesAsync(CancellationToken cancellationToken)
         {
             RepositoryListRequests++;
@@ -591,17 +682,47 @@ public sealed class GitHubApiTests
                 return repository with { Owner = parts[0], Name = parts[^1], FullName = fullName, IsArchived = repository.Id % 2 == 0, HtmlUrl = $"https://github.com/{fullName}" };
             }).ToArray();
         }
-        public Task<IReadOnlyList<RemoteGitHubItem>> GetRepositoryItemsAsync(string owner, string repository, CancellationToken cancellationToken, long? gitHubRepositoryId = null)
+        public async Task<IReadOnlyList<RemoteGitHubItem>> GetRepositoryItemsAsync(string owner, string repository, CancellationToken cancellationToken, long? gitHubRepositoryId = null)
         {
-            if (gitHubRepositoryId is { } requestedId) RequestedRepositoryIds.Add(requestedId);
+            var active = Interlocked.Increment(ref _activeRepositoryReads);
+            InterlockedExtensions.Max(ref _maxConcurrentRepositoryReads, active);
+            try
+            {
+            if (RepositoryItemsDelay > TimeSpan.Zero) await Task.Delay(RepositoryItemsDelay, cancellationToken);
+            if (gitHubRepositoryId is { } requestedId) lock (_requestedIdsLock) RequestedRepositoryIds.Add(requestedId);
             var shouldFail = IsOffline || FailRepositoryItems || (gitHubRepositoryId is { } id && FailRepositoryIds.Contains(id));
             _diagnostics?.Invoke(new("GetRepositoryItems", gitHubRepositoryId, "GET", shouldFail ? null : 200, 3, 1, shouldFail ? "Failed" : "Succeeded", shouldFail ? GitHubSyncErrorCategory.NetworkError : null, shouldFail ? "No se pudo establecer conexión con GitHub." : null, "test-request-2", null, null, null, null, null, null));
-            return shouldFail
-            ? throw new GitHubRemoteException(GitHubConnectionState.Offline, "simulated offline", category: GitHubSyncErrorCategory.NetworkError, operation: "GetRepositoryItems")
-            : Task.FromResult<IReadOnlyList<RemoteGitHubItem>>([
+            if (shouldFail) throw new GitHubRemoteException(GitHubConnectionState.Offline, "simulated offline", category: GitHubSyncErrorCategory.NetworkError, operation: "GetRepositoryItems");
+            return [
                 new RemoteGitHubItem(GitHubItemKind.WorkflowRun, "99", "CI token=ghp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "in_progress", "abc", "main", "https://github.com/octo/private-renamed/actions/runs/99", DateTimeOffset.UtcNow),
                 new RemoteGitHubItem(GitHubItemKind.Branch, "ABC-123-feature", "ABC-123-feature", null, "abc", "ABC-123-feature", null, DateTimeOffset.UtcNow),
-                new RemoteGitHubItem(GitHubItemKind.PullRequest, "100", "ABC-123: implement", "open", "abc", "ABC-123-feature", null, DateTimeOffset.UtcNow)]);
+                new RemoteGitHubItem(GitHubItemKind.PullRequest, "100", "ABC-123: implement", "open", "abc", "ABC-123-feature", null, DateTimeOffset.UtcNow)];
+            }
+            finally { Interlocked.Decrement(ref _activeRepositoryReads); }
+        }
+    }
+
+    private static class InterlockedExtensions
+    {
+        public static void Max(ref int location, int value)
+        {
+            var current = Volatile.Read(ref location);
+            while (value > current)
+            {
+                var observed = Interlocked.CompareExchange(ref location, value, current);
+                if (observed == current) return;
+                current = observed;
+            }
+        }
+        public static void Max(ref long location, long value)
+        {
+            var current = Volatile.Read(ref location);
+            while (value > current)
+            {
+                var observed = Interlocked.CompareExchange(ref location, value, current);
+                if (observed == current) return;
+                current = observed;
+            }
         }
     }
 

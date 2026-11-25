@@ -4,7 +4,7 @@
 
 Este plan responde a REL-02A.9: identificar por qué falla cada repositorio sin adivinar, recuperar solo lo necesario y hacer visible el estado de una instalación corporativa grande. Se reutilizan las capas, caché SQLite y adaptador GitHub actuales. No requiere infraestructura externa.
 
-Principios: estado de autenticación separado del resultado de sync; cache nunca se borra por error; estado parcial explícito; errores seguros y acotados; operaciones de datos remotas solo GET; ejecución serial inicial hasta contar con mediciones; todo el trabajo cancelable y consultable localmente.
+Principios: estado de autenticación separado del resultado de sync; cache nunca se borra por error; estado parcial explícito; errores seguros y acotados; operaciones de datos remotas solo GET; concurrencia limitada por repositorio y por HTTP; todo el trabajo cancelable y consultable localmente.
 
 ## Estado actual vs brechas
 
@@ -14,12 +14,20 @@ Principios: estado de autenticación separado del resultado de sync; cache nunca
 | Paginación | Link-header, límite 20 páginas por endpoint | Sin páginas/cursor persistidos; carga de páginas extra aunque commits/PR se truncan a 100 |
 | Cache e idempotencia | Upsert con clave única, guardar por repo, marcar error/items stale, conservar asociaciones; éxito por repositorio separado | Lookup individual por item; optimización del N+1 pendiente |
 | Estado | `GitHubConnectionState` separado de `GitHubSyncRunState`; estado global y selective derivado del historial | `NotApplicable` no se usa; optimización futura según selección monitoreada |
-| Reintentos | 3 intentos solo 403/429 de rate-limit, espera acotada | No retry selectivo de 5xx/timeouts/red; sin jitter, cabecera de retry no se conserva completa |
+| Reintentos | Hasta 3 intentos totales para rate-limit, red, timeout, 408 y 5xx; jitter transitorio; pausa compartida por instalación | Falta coordinar por `X-RateLimit-Resource`; ampliar evidencia de `Retry-After` con pruebas de cancelación durante pausa larga |
 | Selección | Preferencia local persistente por repositorio; catálogo paginado; sync por selección, monitoreados o proyecto | Historial de ejecuciones ya grandes y concurrencia serial; A.13 medirá/optimizará el costo |
-| Concurrencia | Secuencial por repositorio y un run activo por instalación, respaldado por índice SQLite único | No hay paralelismo ni cancelación desde una acción independiente |
-| Progreso/cancelación | Run consultable; cancellation token marca `Cancelled`; al reiniciar, run abierto pasa a `Interrupted` | El endpoint HTTP espera hasta completar; no hay stream de progreso |
+| Concurrencia | Hasta 3 repositorios concurrentes (configurable 1–5), gate HTTP global 8 (1–20), dos workers de instalación; pipeline con canal acotado y escritor SQLite único por run | Gate HTTP validado con handler simulado; falta benchmark con persistencia end-to-end en cada nivel |
+| Progreso/cancelación | Endpoints 202 + polling de job, run/persistencia por repositorio y cancelación local; cancellation token marca `Cancelled`; al reiniciar, run abierto pasa a `Interrupted` | Cola queued y estado preliminar viven en memoria; falta progreso durable de repo actual/operación/pausa y cancelación seccionada en todas las ventanas |
 | Observabilidad | Ejecuciones por modo, resultado parcial/total, fechas globales y por repo, stale y diagnóstico de A.10 | Retención y optimización del N+1 pendientes |
 | Permisos | No se exponen permisos efectivos | Falta lectura segura de metadatos de permiso para explicar un 403; jamás inferirlos desde ausencia de datos |
+
+### Estado de REL-02A.13
+
+Implementados: jobs HTTP 202 para los flujos usados por React; cola local acotada; scopes independientes por job; concurrencia configurable de lectura por repositorio; canal con capacidad acotada y persistencia secuencial; límite global HTTP configurable; gate de renovación de token por instalación; pausas conservadoras por rate-limit; retries transitorios con máximo de tres intentos; vista y cancelación del job.
+
+Pendiente: persistir la cola antes de aceptar para sobrevivir una caída en estado `Queued`; retirar/transformar los endpoints síncronos restantes; contadores durables de repositorio en proceso, operaciones y motivo de rate limit; particionar la coordinación por recurso; medir end-to-end de SQLite en benchmark 276 a concurrencias 1/2/3/5; certificar cancelación durante rate limit secundario largo y cierre abrupto del launcher.
+
+Mediciones sintéticas de lectura remota (tres repeticiones de 276 repositorios, 8 ms latencia simulada): medianas de 3541/2232/1496/914 ms para concurrencia 1/2/3/5. No son rendimiento real de GitHub ni end-to-end de SQLite. Detalle en `docs/verification/REL-02A.13-github-sync-optimization.md`.
 
 ## Modelo de ejecución propuesto
 

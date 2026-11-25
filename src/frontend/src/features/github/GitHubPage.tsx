@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
-import { githubApi, type CatalogRepository, type Installation, type Item, type JiraAssociation, type Project, type ProjectLocalRepository, type RepositoryCatalogPage, type SyncOperation, type SyncRun, type SyncStatus, type SyncSummary } from './api'
+import { githubApi, type CatalogRepository, type Installation, type Item, type JiraAssociation, type Project, type ProjectLocalRepository, type RepositoryCatalogPage, type SyncJobStatus, type SyncOperation, type SyncRun, type SyncStatus, type SyncSummary } from './api'
 import './github.css'
 
 const pageSize = 50
@@ -28,6 +28,7 @@ export function GitHubPage() {
   const [diagnosticRuns, setDiagnosticRuns] = useState<SyncRun[]>([])
   const [diagnosticSummary, setDiagnosticSummary] = useState<SyncSummary | null>(null)
   const [activeRunId, setActiveRunId] = useState('')
+  const [syncJob, setSyncJob] = useState<SyncJobStatus | null>(null)
   const [diagnosticOperations, setDiagnosticOperations] = useState<SyncOperation[]>([])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -67,6 +68,7 @@ export function GitHubPage() {
   useEffect(() => {
     if (!installationId) return
     void githubApi.syncStatus(installationId).then(setStatus).catch(() => setStatus(null))
+    void githubApi.activeSyncJob(installationId).then(job => setSyncJob(job ?? null)).catch(() => undefined)
   }, [installationId, catalog?.summary.monitored, catalog?.summary.stale])
 
   const visibleIds = useMemo(() => catalog?.items.filter(item => item.isAvailableInInstallation).map(item => item.gitHubId) ?? [], [catalog])
@@ -78,16 +80,26 @@ export function GitHubPage() {
     setSelectedIds(next)
   }
 
-  async function refresh() {
+  const refresh = useCallback(async () => {
     setError('')
     await loadCatalog()
     if (installationId) setStatus(await githubApi.syncStatus(installationId))
-  }
+  }, [loadCatalog, installationId])
 
   async function action(work: () => Promise<unknown>, success: string) {
     setBusy(true); setError(''); setNotice('')
     try { await work(); setNotice(success); await refresh() }
     catch (reason) { setError(message(reason)) }
+    finally { setBusy(false) }
+  }
+
+  async function startSync(mode: string, ids?: number[], project?: string) {
+    if (!installationId || syncJob && ['Queued', 'Running'].includes(syncJob.job.state)) return
+    setBusy(true); setError(''); setNotice('')
+    try {
+      const job = project ? await githubApi.startProjectSync(installationId, project) : await githubApi.startSync(installationId, mode, ids)
+      setSyncJob({ job, progress: null }); setNotice('Sincronización aceptada; puedes continuar usando DCC mientras se procesa.')
+    } catch (reason) { setError(message(reason)) }
     finally { setBusy(false) }
   }
 
@@ -120,14 +132,25 @@ export function GitHubPage() {
     }
   }
 
-  async function loadDiagnostics() {
+  const loadDiagnostics = useCallback(async () => {
     if (!installationId) return
     setError('')
     try {
       const [runs, summary] = await Promise.all([githubApi.syncRuns(installationId), githubApi.syncSummary(installationId)])
       setDiagnosticRuns(runs); setDiagnosticSummary(summary); setDiagnosticsOpen(true)
     } catch (reason) { setError(message(reason)) }
-  }
+  }, [installationId])
+
+  useEffect(() => {
+    if (!syncJob || !['Queued', 'Running'].includes(syncJob.job.state)) return
+    const timer = window.setTimeout(() => {
+      void githubApi.syncJob(syncJob.job.jobId).then(job => {
+        setSyncJob(job)
+        if (!['Queued', 'Running'].includes(job.job.state)) { void refresh(); void loadDiagnostics() }
+      }).catch(reason => setError(message(reason)))
+    }, 1500)
+    return () => window.clearTimeout(timer)
+  }, [syncJob, refresh, loadDiagnostics])
 
   async function showRun(runId: string) {
     setActiveRunId(runId); setError('')
@@ -162,13 +185,15 @@ export function GitHubPage() {
       <div className="gh-installation-controls"><label>Instalación<select aria-label="Instalación GitHub" value={installationId} onChange={event => { setInstallationId(event.target.value); setStatus(null); setPageNumber(1); setSelectedIds([]) }}><option value="">Selecciona una instalación</option>{installations.map(item => <option key={item.id} value={item.id}>{item.name} · {item.accountLogin ?? `Installation ${item.installationId}`}</option>)}</select></label>
         <button disabled={!installationId || busy || status?.isRunning} onClick={() => void action(() => githubApi.test(installationId), 'Acceso validado.')}>Test access</button>
         <button disabled={!installationId || busy || status?.isRunning} onClick={() => void action(async () => { const result = await githubApi.discover(installationId); setNotice(`Descubrimiento ${result.state}: ${result.repositoriesAvailable} disponibles, ${result.repositoriesUnavailable} no disponibles.`) }, 'Descubrimiento completado.')}>Discover repositories</button>
-        <button disabled={!installationId || busy || status?.isRunning || !catalog?.summary.monitored} onClick={() => void action(async () => { const result = await githubApi.syncMonitored(installationId); setNotice(`Sync de monitoreados ${result.state}: ${result.repositoriesSucceeded} correctos, ${result.repositoriesFailed} con error.`) }, 'Sincronización de monitoreados terminada.')}>Sync monitored ({catalog?.summary.monitored ?? 0})</button>
-        <button disabled={!installationId || busy || status?.isRunning} onClick={() => { if (window.confirm(`Sync global consultará todos los repositorios autorizados (${installations.find(item => item.id === installationId)?.repositoryCount ?? 0}). ¿Continuar?`)) void action(() => githubApi.sync(installationId), 'Sincronización global terminada.') }}>Sync global</button>
-        <button disabled={!installationId || busy || status?.isRunning || !status?.staleRepositoryCount} onClick={() => void action(() => githubApi.retryStale(installationId), 'Reintento de repositorios stale terminado.')}>Reintentar stale ({status?.staleRepositoryCount ?? 0})</button>
+        <button disabled={!installationId || busy || status?.isRunning || !catalog?.summary.monitored} onClick={() => void startSync('monitored')}>Sync monitored ({catalog?.summary.monitored ?? 0})</button>
+        <button disabled={!installationId || busy || status?.isRunning} onClick={() => { if (window.confirm(`Sync global consultará todos los repositorios autorizados (${installations.find(item => item.id === installationId)?.repositoryCount ?? 0}). ¿Continuar?`)) void startSync('full') }}>Sync global</button>
+        <button disabled={!installationId || busy || status?.isRunning || !status?.staleRepositoryCount} onClick={() => void startSync('retry-stale')}>Reintentar stale ({status?.staleRepositoryCount ?? 0})</button>
         <button disabled={!installationId || busy} onClick={() => void loadDiagnostics()}>Diagnóstico</button>
         <button disabled={!installationId || busy || status?.isRunning} className="danger-link" onClick={() => { if (window.confirm('Eliminar la conexión local, la credencial de Windows Credential Manager y la caché local de esta instalación?')) void removeConnection() }}>Eliminar conexión</button>
       </div>
       {status && <div className="gh-status-strip"><span>Último resultado global: <b>{status.latestGlobalSyncState ?? 'Sin sincronización'}</b></span><span>Éxito global: <b>{status.lastGlobalSyncSuccessAtUtc ? new Date(status.lastGlobalSyncSuccessAtUtc).toLocaleString() : '—'}</b></span><span>Stale: <b>{status.staleRepositoryCount}</b></span>{status.isRunning && <b role="status">Sincronización activa</b>}</div>}
+      {syncJob && ['Queued', 'Running'].includes(syncJob.job.state) && <section className="gh-sync-progress" aria-live="polite"><strong>Sincronización {syncJob.job.state === 'Queued' ? 'en cola' : 'en proceso'} · {syncJob.job.mode}</strong><span>Solicitada {new Date(syncJob.job.requestedAtUtc).toLocaleTimeString()}</span>{syncJob.progress && <><span>{syncJob.progress.repositoriesSucceeded}/{syncJob.progress.repositoriesDiscovered} correctos · {syncJob.progress.repositoriesFailed} fallidos</span><span>{syncJob.progress.httpRequestCount} solicitudes HTTP · {syncJob.progress.durationMilliseconds ?? '—'} ms</span></>}<button onClick={() => void githubApi.cancelSyncJob(syncJob.job.jobId).then(() => setNotice('Cancelación solicitada; los repositorios completados se conservan.')).catch(reason => setError(message(reason)))}>Cancelar</button></section>}
+      {syncJob && !['Queued', 'Running'].includes(syncJob.job.state) && <p className="gh-sync-result" role="status">Última ejecución: {syncJob.job.state}{syncJob.job.message ? ` · ${syncJob.job.message}` : ''}</p>}
       <details className="gh-add-connection"><summary>Agregar GitHub App</summary><form className="gh-form" onSubmit={event => void saveConnection(event)}><label>Nombre<input required maxLength={160} value={name} onChange={event => setName(event.target.value)} /></label><div className="gh-numbers"><label>App ID<input required type="number" min="1" value={appId} onChange={event => setAppId(event.target.value)} /></label><label>Installation ID<input required type="number" min="1" value={remoteInstallationId} onChange={event => setRemoteInstallationId(event.target.value)} /></label></div><label>Clave privada PEM<textarea required rows={4} autoComplete="off" value={privateKeyPem} onChange={event => setPrivateKeyPem(event.target.value)} /></label><small>Se envía a la API local para guardarse en Windows Credential Manager. No se devuelve ni se persiste en SQLite.</small><button disabled={busy}>Guardar conexión</button></form></details>
     </section>
 
@@ -177,14 +202,14 @@ export function GitHubPage() {
     <section className="panel gh-catalog-panel"><div className="panel-heading"><div><p className="eyebrow">CATÁLOGO AUTORIZADO</p><h2>Repositorios</h2></div>{catalog && <span>{catalog.totalCount} resultados</span>}</div>
       {catalog && <div className="gh-catalog-summary"><span>{catalog.summary.available} disponibles</span><span>{catalog.summary.monitored} monitoreados</span><span>{catalog.summary.linked} vinculados</span><span>{catalog.summary.stale} stale</span><span>{catalog.summary.archived} archivados</span><span>{catalog.summary.unavailable} no disponibles</span></div>}
       <div className="gh-catalog-filters"><label>Buscar<input value={search} onChange={event => { setSearch(event.target.value); setPageNumber(1) }} placeholder="Nombre u organización" /></label><label>Visibilidad<select value={visibility} onChange={event => { setVisibility(event.target.value); setPageNumber(1) }}><option value="">Todas</option><option value="private">Privado</option><option value="public">Público</option></select></label><label>Monitoreo<select value={monitorFilter} onChange={event => { setMonitorFilter(event.target.value); setPageNumber(1) }}><option value="">Todos</option><option value="monitored">Monitoreados</option><option value="unmonitored">No monitoreados</option></select></label><label>Disponibilidad<select value={availability} onChange={event => { setAvailability(event.target.value); setPageNumber(1) }}><option value="true">Disponibles</option><option value="false">No disponibles</option><option value="">Todas</option></select></label><label>Estado<select value={stale} onChange={event => { setStale(event.target.value); setPageNumber(1) }}><option value="">Todo estado</option><option value="stale">Stale</option><option value="fresh">Actualizado</option></select></label><label>Archivado<select value={archived} onChange={event => { setArchived(event.target.value); setPageNumber(1) }}><option value="">Todos</option><option value="archived">Archivados</option><option value="active">Activos</option></select></label><label>Proyecto<select value={projectId} onChange={event => { setProjectId(event.target.value); setPageNumber(1) }}><option value="">Todos los proyectos</option>{projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}</select></label></div>
-      <div className="gh-catalog-actions"><label><input type="checkbox" checked={allVisibleSelected} onChange={event => updateSelection(visibleIds, event.target.checked)} /> Seleccionar página disponible</label><span>{selectedIds.length}/300 seleccionados</span><button disabled={!installationId || busy || selectedIds.length === 0} onClick={() => void action(() => githubApi.setMonitoring(installationId, selectedIds, true), `${selectedIds.length} repositorios marcados para monitoreo.`)}>Monitorear selección ({selectedIds.length})</button><button disabled={!installationId || busy || selectedIds.length === 0} onClick={() => void action(() => githubApi.setMonitoring(installationId, selectedIds, false), `${selectedIds.length} repositorios retirados del monitoreo.`)}>Dejar de monitorear</button><button disabled={!installationId || busy || status?.isRunning || selectedIds.length === 0} onClick={() => void action(async () => { const result = await githubApi.syncSelected(installationId, selectedIds); setNotice(`Sync seleccionado ${result.state}: ${result.repositoriesSucceeded} correctos, ${result.repositoriesFailed} con error.`) }, 'Sincronización seleccionada terminada.')}>Sync selección</button></div>
+      <div className="gh-catalog-actions"><label><input type="checkbox" checked={allVisibleSelected} onChange={event => updateSelection(visibleIds, event.target.checked)} /> Seleccionar página disponible</label><span>{selectedIds.length}/300 seleccionados</span><button disabled={!installationId || busy || selectedIds.length === 0} onClick={() => void action(() => githubApi.setMonitoring(installationId, selectedIds, true), `${selectedIds.length} repositorios marcados para monitoreo.`)}>Monitorear selección ({selectedIds.length})</button><button disabled={!installationId || busy || selectedIds.length === 0} onClick={() => void action(() => githubApi.setMonitoring(installationId, selectedIds, false), `${selectedIds.length} repositorios retirados del monitoreo.`)}>Dejar de monitorear</button><button disabled={!installationId || busy || status?.isRunning || selectedIds.length === 0} onClick={() => void startSync('selected', selectedIds)}>Sync selección</button></div>
       {!installationId && <p className="github-empty">Selecciona una instalación para consultar su catálogo.</p>}
       {catalog?.items.map(repository => <article className="gh-catalog-repository" key={repository.gitHubId}>
         <label className="gh-repository-select"><input type="checkbox" disabled={!repository.isAvailableInInstallation || (selectedIds.length >= 300 && !selectedIds.includes(repository.gitHubId))} checked={selectedIds.includes(repository.gitHubId)} onChange={event => updateSelection([repository.gitHubId], event.target.checked)} /><span className="sr-only">Seleccionar {repository.fullName}</span></label>
         <div className="gh-catalog-main"><div className="gh-catalog-title"><strong>{repository.fullName}</strong>{repository.isPrivate && <span>Privado</span>}{repository.isArchived && <span>Archivado</span>}{!repository.isAvailableInInstallation && <span className="gh-stale">No disponible</span>}{repository.isStale && <span className="gh-stale">Stale</span>}</div><small>ID {repository.gitHubId} · {repository.defaultBranch ?? 'sin rama principal'} · {repository.itemCount} elementos cacheados</small><small>Descubierto: {repository.lastDiscoveredAtUtc ? new Date(repository.lastDiscoveredAtUtc).toLocaleString() : '—'} · Último sync: {repository.lastSuccessfulSyncAtUtc ? new Date(repository.lastSuccessfulSyncAtUtc).toLocaleString() : '—'}</small>{repository.lastError && <small className="gh-error">{repository.lastError}</small>}{repository.linkedProjectNames.length > 0 && <small>Proyectos: {repository.linkedProjectNames.join(', ')}</small>}</div>
-        <div className="gh-catalog-row-actions"><button disabled={busy || !repository.isAvailableInInstallation} onClick={() => void action(() => githubApi.setMonitoring(installationId, [repository.gitHubId], !repository.isMonitored), repository.isMonitored ? 'Monitoreo desactivado; caché y asociaciones conservadas.' : 'Repositorio agregado al monitoreo.')}>{repository.isMonitored ? 'Monitoreado' : 'Monitorear'}</button><button disabled={busy || !repository.isAvailableInInstallation} onClick={() => void openLinks(repository)}>{expandedId === repository.gitHubId ? 'Cerrar vínculos' : 'Vincular local'}</button><button disabled={!repository.itemCount} onClick={() => void loadActivity(repository.gitHubId)}>Ver actividad</button>{repository.isStale && repository.isAvailableInInstallation && <button disabled={busy || status?.isRunning} onClick={() => void action(() => githubApi.retryRepository(installationId, repository.gitHubId), 'Reintento del repositorio terminado.')}>Reintentar</button>}</div>
+        <div className="gh-catalog-row-actions"><button disabled={busy || !repository.isAvailableInInstallation} onClick={() => void action(() => githubApi.setMonitoring(installationId, [repository.gitHubId], !repository.isMonitored), repository.isMonitored ? 'Monitoreo desactivado; caché y asociaciones conservadas.' : 'Repositorio agregado al monitoreo.')}>{repository.isMonitored ? 'Monitoreado' : 'Monitorear'}</button><button disabled={busy || !repository.isAvailableInInstallation} onClick={() => void openLinks(repository)}>{expandedId === repository.gitHubId ? 'Cerrar vínculos' : 'Vincular local'}</button><button disabled={!repository.itemCount} onClick={() => void loadActivity(repository.gitHubId)}>Ver actividad</button>{repository.isStale && repository.isAvailableInInstallation && <button disabled={busy || status?.isRunning} onClick={() => void startSync('retry-selected', [repository.gitHubId])}>Reintentar</button>}</div>
         {activity[repository.gitHubId] && <div className="gh-activity-panel"><strong>Actividad en caché</strong>{activity[repository.gitHubId].length === 0 && <span>Sin actividad disponible.</span>}{activity[repository.gitHubId].map(item => <div className="gh-catalog-activity" key={`${item.kind}-${item.externalKey}`}><span>{item.kind}</span><span>{item.title ?? item.externalKey}</span><span>{item.state ?? '—'}</span>{item.url && <a href={item.url} target="_blank" rel="noreferrer">Abrir</a>}</div>)}{(jiraAssociations[repository.gitHubId] ?? []).map(link => <div className="gh-catalog-activity" key={link.id}><b>{link.jiraKey}</b><span>{link.jiraIssue?.summary ?? link.evidence}</span><span>{link.state}</span><button disabled={busy || link.state === 'Confirmed'} onClick={() => void action(() => githubApi.setJira(repository.gitHubId, link.jiraIssueId, 'Confirmed'), 'Asociación Jira confirmada.')}>Confirmar</button><button disabled={busy || link.state === 'Dismissed'} onClick={() => void action(() => githubApi.setJira(repository.gitHubId, link.jiraIssueId, 'Dismissed'), 'Sugerencia Jira descartada.')}>Descartar</button></div>)}</div>}
-        {expandedId === repository.gitHubId && <div className="gh-local-link-editor"><label>Proyecto<select value={projectId} onChange={event => void reloadProjectLinks(repository.gitHubId, event.target.value)}><option value="">Selecciona proyecto</option>{projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}</select></label><label>Repositorio local<select value={localRepositoryId} onChange={event => setLocalRepositoryId(event.target.value)}><option value="">Selecciona repositorio</option>{localLinks.map(local => <option key={local.id} value={local.id}>{local.componentName ? `${local.componentName} · ` : ''}{local.path}{local.isLinked ? ' · vinculado' : ''}</option>)}</select></label><button disabled={!projectId || !localRepositoryId || busy} onClick={() => void action(() => githubApi.linkForInstallation(installationId, repository.gitHubId, localRepositoryId), 'Asociación local guardada.')}>Vincular</button><button disabled={!projectId || busy} onClick={() => void action(async () => { const result = await githubApi.syncProject(installationId, projectId); setNotice(`Sync del proyecto ${result.state}: ${result.repositoriesSucceeded} correctos, ${result.repositoriesFailed} con error.`) }, 'Sincronización del proyecto terminada.')}>Sync proyecto</button><small>La vinculación no activa monitoreo automáticamente.</small></div>}
+        {expandedId === repository.gitHubId && <div className="gh-local-link-editor"><label>Proyecto<select value={projectId} onChange={event => void reloadProjectLinks(repository.gitHubId, event.target.value)}><option value="">Selecciona proyecto</option>{projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}</select></label><label>Repositorio local<select value={localRepositoryId} onChange={event => setLocalRepositoryId(event.target.value)}><option value="">Selecciona repositorio</option>{localLinks.map(local => <option key={local.id} value={local.id}>{local.componentName ? `${local.componentName} · ` : ''}{local.path}{local.isLinked ? ' · vinculado' : ''}</option>)}</select></label><button disabled={!projectId || !localRepositoryId || busy} onClick={() => void action(() => githubApi.linkForInstallation(installationId, repository.gitHubId, localRepositoryId), 'Asociación local guardada.')}>Vincular</button><button disabled={!projectId || busy} onClick={() => void startSync('Project', undefined, projectId)}>Sync proyecto</button><small>La vinculación no activa monitoreo automáticamente.</small></div>}
       </article>)}
       {catalog && <div className="gh-pagination"><button disabled={pageNumber <= 1 || busy} onClick={() => setPageNumber(current => current - 1)}>Anterior</button><span>Página {catalog.page} · {catalog.totalCount} repositorios</span><button disabled={pageNumber * pageSize >= catalog.totalCount || busy} onClick={() => setPageNumber(current => current + 1)}>Siguiente</button></div>}
     </section>

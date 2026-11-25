@@ -107,6 +107,36 @@ public sealed class GitHubRemoteClientTests
     }
 
     [Fact]
+    public async Task SharedHttpGateBoundsRequestsAcrossInstallations()
+    {
+        using var rsa = RSA.Create(2048);
+        var handler = new ConcurrencyHandler();
+        var clock = new TestClock(DateTimeOffset.Parse("2026-11-18T12:00:00Z"));
+        var factory = new GitHubRemoteClientFactory(clock, new HandlerFactory(handler), 2);
+        var clients = Enumerable.Range(1, 6).Select(installation => factory.Create(1234, installation, rsa.ExportRSAPrivateKeyPem())).ToArray();
+
+        var responses = await Task.WhenAll(clients.Select(client => client.GetInstallationRepositoriesAsync(CancellationToken.None)));
+
+        Assert.All(responses, response => Assert.Empty(response));
+        Assert.Equal(2, handler.MaxConcurrentRequests);
+    }
+
+    [Fact]
+    public async Task SharedHttpGateRemainsHeldWhileResponseBodyIsRead()
+    {
+        using var rsa = RSA.Create(2048);
+        var handler = new SlowBodyConcurrencyHandler();
+        var clock = new TestClock(DateTimeOffset.Parse("2026-11-18T12:00:00Z"));
+        var factory = new GitHubRemoteClientFactory(clock, new HandlerFactory(handler), 1);
+        var clients = Enumerable.Range(1, 2).Select(installation => factory.Create(1234, installation, rsa.ExportRSAPrivateKeyPem())).ToArray();
+
+        var responses = await Task.WhenAll(clients.Select(client => client.GetInstallationRepositoriesAsync(CancellationToken.None)));
+
+        Assert.All(responses, response => Assert.Empty(response));
+        Assert.Equal(1, handler.MaxConcurrentResponsesIncludingBody);
+    }
+
+    [Fact]
     public async Task DiagnosticsCountEveryAttemptAndCaptureAllowedHeadersWithoutSecrets()
     {
         using var rsa = RSA.Create(2048);
@@ -239,6 +269,76 @@ public sealed class GitHubRemoteClientTests
     private sealed class HandlerFactory(HttpMessageHandler handler) : IGitHubHttpClientFactory
     {
         public HttpClient CreateClient() => new(handler, disposeHandler: false);
+    }
+
+    private sealed class ConcurrencyHandler : HttpMessageHandler
+    {
+        private int _active;
+        private int _maximum;
+        public int MaxConcurrentRequests => Volatile.Read(ref _maximum);
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var active = Interlocked.Increment(ref _active);
+            var current = Volatile.Read(ref _maximum);
+            while (active > current)
+            {
+                var observed = Interlocked.CompareExchange(ref _maximum, active, current);
+                if (observed == current) break;
+                current = observed;
+            }
+            try
+            {
+                await Task.Delay(15, cancellationToken);
+                var body = request.RequestUri!.AbsolutePath.EndsWith("access_tokens", StringComparison.Ordinal)
+                    ? "{\"token\":\"ghs_simulated\",\"expires_at\":\"2026-11-18T12:10:00Z\"}"
+                    : "{\"repositories\":[]}";
+                return new HttpResponseMessage(request.RequestUri.AbsolutePath.EndsWith("access_tokens", StringComparison.Ordinal) ? HttpStatusCode.Created : HttpStatusCode.OK)
+                { Content = new StringContent(body, Encoding.UTF8, "application/json") };
+            }
+            finally { Interlocked.Decrement(ref _active); }
+        }
+    }
+
+    private sealed class SlowBodyConcurrencyHandler : HttpMessageHandler
+    {
+        private int _activeResponses;
+        private int _maximum;
+        public int MaxConcurrentResponsesIncludingBody => Volatile.Read(ref _maximum);
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var active = Interlocked.Increment(ref _activeResponses);
+            var current = Volatile.Read(ref _maximum);
+            while (active > current)
+            {
+                var observed = Interlocked.CompareExchange(ref _maximum, active, current);
+                if (observed == current) break;
+                current = observed;
+            }
+
+            var tokenEndpoint = request.RequestUri!.AbsolutePath.EndsWith("access_tokens", StringComparison.Ordinal);
+            var body = tokenEndpoint
+                ? "{\"token\":\"ghs_simulated\",\"expires_at\":\"2030-11-18T12:10:00Z\"}"
+                : "{\"repositories\":[]}";
+            var content = new SlowTrackingContent(body, () => Interlocked.Decrement(ref _activeResponses));
+            return Task.FromResult(new HttpResponseMessage(tokenEndpoint ? HttpStatusCode.Created : HttpStatusCode.OK) { Content = content });
+        }
+    }
+
+    private sealed class SlowTrackingContent(string body, Action completed) : HttpContent
+    {
+        protected override async Task SerializeToStreamAsync(Stream stream, System.Net.TransportContext? context)
+        {
+            try
+            {
+                await Task.Delay(30);
+                await stream.WriteAsync(Encoding.UTF8.GetBytes(body));
+            }
+            finally { completed(); }
+        }
+
+        protected override bool TryComputeLength(out long length) { length = -1; return false; }
     }
 
     private sealed class RecordingHandler(TestClock clock) : HttpMessageHandler

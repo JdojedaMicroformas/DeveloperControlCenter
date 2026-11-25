@@ -118,3 +118,5 @@
 .gh-diagnostic-operations article { display: grid; gap: .25rem; padding: .55rem 0; border-top: 1px solid var(--border, #293548); }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 @media (max-width: 720px) { .gh-catalog-repository { grid-template-columns: auto minmax(0, 1fr); } .gh-catalog-row-actions { grid-column: 2; } .gh-local-link-editor { grid-column: 1 / -1; } }
+.gh-sync-progress{display:flex;align-items:center;gap:1rem;flex-wrap:wrap;margin:.75rem 0;padding:.85rem 1rem;border:1px solid var(--border,#d7dee8);border-radius:.75rem;background:var(--surface-raised,#f7f9fc)}
+.gh-sync-progress strong{margin-right:auto}.gh-sync-result{padding:.5rem .75rem;border-left:3px solid var(--accent,#4472ca)}

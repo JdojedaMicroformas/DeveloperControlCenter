@@ -59,6 +59,19 @@
 - Resultado por prueba: APROBADO AUTOMATIZADO, APROBADO REAL, NO APLICABLE, PENDIENTE o BLOQUEADO. Mantener separados resultados reales y simulados.
 - Evidencia real: fecha UTC, proveedor, tipo de endpoint, código/categoría, páginas/resultados contados y persistencia. Redactar nombres, IDs sensibles y contenido; no guardar headers ni cuerpos completos.
 
+## REL-02A.13.2 — resultados manuales y brechas de estabilidad
+
+| Escenario | Resultado | Evidencia |
+|---|---|---|
+| Suite manual normal Windows | APROBADO | TRX completados: Unit 41/41, Launcher 3/3, Integration 125/125, benchmark independiente 1/1; total 170, sin fallos, abortos u omitidas. |
+| Benchmark durable simulado 276 repos/8 fallos | APROBADO | 12 corridas SQLite temporales a concurrencia de repos 1/2/3/5; 277 requests y 276 repositorios/804 elementos por ejecución; integridad/FK/contadores verificados. No extrapolar a GitHub real ni a concurrencia HTTP. |
+| Backup/migración, fixtures 14/16/17 → 19, WAL e integridad | APROBADO AUTOMATIZADO | Casos existentes aprobados dentro del TRX Integration de 125. SQLite temporal; sin Personal. |
+| Crash abrupto A–F del worker GitHub | NO VERIFICADO | La terminación abrupta de host probada en `SqliteSafeStartupTests` trata migraciones, no jobs de sync. Falta harness hijo específico. |
+| Cancelación en 13 ventanas | PARCIAL / NO CERTIFICADO | Hay cancelación selectiva cooperativa y tests del token HTTP; faltan barreras deterministas completas en cada ventana y carreras/shutdown abrupto. |
+| React Doctor | PENDIENTE AUXILIAR | Último bloqueo documentado: resolución DNS `ENOTFOUND`; no es evidencia de fallo funcional. |
+
+Dictamen acumulado de REL-02A.13.2: **PARCIAL** hasta completar pruebas de crash de worker y matriz determinista de cancelación. Ver `docs/verification/REL-02A.13.2-github-final-certification.md`.
+
 ## Resultados REL-02A.5 — 2026-11-24
 
 Estos resultados describen la única instalación configurada y autorizada en la base Personal. No se publican nombres, propietarios ni IDs de repositorio.

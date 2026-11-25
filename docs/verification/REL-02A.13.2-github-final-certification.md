@@ -132,6 +132,55 @@ if ($LASTEXITCODE -ne 0) { throw 'Suite completa falló' }
 
 Conservar el resumen de cada comando, los conteos TRX y, si falla el handshake, los mensajes de `testhost`/`datacollector`. No publicar logs completos sin revisarlos, porque incluyen rutas locales. Si solo la ejecución Codex vuelve a fallar y PowerShell normal pasa, compartir la evidencia resumida y clasificar el runner de Codex como restricción.
 
-## Dictamen final
+## Evidencia manual normal de Windows — 2026-11-25
 
-REL-02A.13.2 permanece **PARCIAL**. No hay evidencia para declarar fallida una aserción funcional concreta ni para certificar la suite, cierres abruptos, matriz de cancelación o benchmark. La causa confirmada en una ejecución UnitTests es denegación Winsock 10013; el benchmark separado sí empezó, pero no finalizó dentro de más de diez minutos. Esperar resultados de los comandos de PowerShell antes de emitir una certificación completa.
+Se revisaron los TRX y diagnósticos existentes, generados desde PowerShell normal de Windows. No se repitió la suite ya terminada. Los cuatro TRX son `Completed`, sin resultados distintos de `Passed`, sin fallidas, abortadas ni omitidas:
+
+| Archivo local | Total | Aprobadas | Fallidas | Aborted | NotExecuted | Duración reportada |
+|---|---:|---:|---:|---:|---:|---|
+| `unit-manual.trx` | 41 | 41 | 0 | 0 | 0 | 4.4 s según ejecución manual |
+| `launcher-manual.trx` | 3 | 3 | 0 | 0 | 0 | 1.7 s según ejecución manual |
+| `integration-manual.trx` | 125 | 125 | 0 | 0 | 0 | 194.6 s según ejecución manual; excluyó el benchmark durable |
+| `benchmark-manual.trx` | 1 | 1 | 0 | 0 | 0 | 633.5279372 s para el caso individual; VSTest informó 639 s |
+
+Total: **170/170 aprobadas**, 0 fallidas, 0 abortadas y 0 omitidas. El usuario reportó código de salida 0 para cada comando y diagnósticos con `IsAborted=False`, `IsCanceled=False`. Los logs y TRX se conservaron solo localmente y no se agregan a Git. Los errores de handshake observados dentro de Codex no se reprodujeron en estas corridas manuales.
+
+### Benchmark durable
+
+La prueba `Durable276RepositoryBenchmarkMeasuresAcceptedThroughSqliteTerminalAtEachConcurrency` completa 12 ejecuciones (tres por cada nivel). Cada ejecución verificó HTTP 202 y estado terminal `PartialSuccess`; 276 repositorios descubiertos, 268 exitosos, 8 fallidos, 804 elementos, 277 requests simulados y los contadores del job. Sobre cada SQLite independiente en modo de solo lectura verificó `integrity_check=ok`, `foreign_key_check` vacío, 276 filas de repositorio, 804 items, un run con contadores esperados y un job terminal con contadores esperados. El benchmark conserva working set máximo del proceso; verificó el máximo de **concurrencia de lectura de repositorios**, no concurrencia HTTP.
+
+| Concurrencia de repositorios | Repeticiones ms | Mediana | Mín–máx | Pico working set |
+|---:|---|---:|---:|---:|
+| 1 | 51319, 51750, 56839 | 51750 | 51319–56839 | 231333888 bytes |
+| 2 | 50449, 54636, 56833 | 54636 | 50449–56833 | 248258560 bytes |
+| 3 | 44944, 48139, 53275 | 48139 | 44944–53275 | 263208960 bytes |
+| 5 | 44509, 50265, 51685 | 50265 | 44509–51685 | 270327808 bytes |
+
+Las 12 repeticiones reportaron 277 solicitudes HTTP simuladas, ocho fallos intencionales y persistencia de 276 repositorios/804 elementos. Suma: 3312 procesamientos de repositorio y 3324 requests. La concurrencia 3 obtuvo la mediana menor, 6.98% por debajo de concurrencia 1. La concurrencia predeterminada permanece 3 (rango 1–5). El TRX individual reportó 633.5279372 s; VSTest 639 s; cronómetro externo PowerShell 18 min 27.427 s. Son relojes distintos y no se atribuye la diferencia al motor.
+
+No se midieron concurrencia HTTP máxima en el benchmark, tasa/reintentos por repositorio, cola frente a procesamiento, tiempos separados de red y persistencia, crecimiento del archivo SQLite, cantidad máxima de entidades en memoria ni p50/p95. No extrapolar estos datos sintéticos a GitHub real.
+
+### Cobertura confirmada en la ejecución acumulada
+
+El TRX de 125 integraciones incluye y aprobó escenarios de: migración de copia consistente desde fixtures 14/16/17; backup con transacciones WAL; rechazo de esquema más nuevo sin modificar el original; backup/migración fallidos; integridad/FK; y seis puntos de terminación abrupta del **host durante la migración SQLite**. También incluye cobertura de canarios de secretos, cliente de solo lectura, estados HTTP, rate limits acotados, estado stale y retención de caché ante fallas/cancelación selectiva. Esto consolida pruebas automatizadas locales sobre bases temporales; no equivale a pruebas de caída del worker GitHub durante una sincronización.
+
+### Pendientes obligatorios de worker GitHub
+
+La revisión de `GitHubSyncJobQueue` y de los casos incluidos en el TRX no encontró harness de proceso hijo ni inyectores controlados para los puntos solicitados. Los escenarios existentes `DurableJobAdmissionIsIdempotentAndRestartReconcilesQueuedScopeWithoutExecutingIt`, `RestartMarksRunningRecoveryInterruptedAndKeepsAffectedCacheStale` y `CancelledSelectiveRecoveryRecordsCancelledAndRetainsStaleCache` son pruebas de host/reconciliación con estados persistidos o cancelación cooperativa; no demuestran terminación abrupta del proceso en ventanas A–F. No se añadió código ni pruebas para esas ventanas en esta certificación.
+
+| Ventana abrupta de job | Estado | Evidencia/límite |
+|---|---|---|
+| A. Persistido antes de enqueue | NO VERIFICADO | Reconciliación de Queued sintético sí pasa; no hay kill real entre SaveChanges y escritura al canal. |
+| B. Canal encolado antes de iniciar worker | NO VERIFICADO | No hay barrera de proceso hijo en ese límite. |
+| C. Running antes de completar repositorio | NO VERIFICADO | Reinicio con un run sintético Running no mata worker real en ese punto. |
+| D. Terminación durante transacción SQLite | NO VERIFICADO para worker | WAL/backup/migraciones y rollback están probados; no existe inyección de terminación dentro de transacción de sync. |
+| E. Resultados persistidos antes de estado terminal | NO VERIFICADO | No se interrumpe el proceso entre persistir resultados y guardar terminalidad del job. |
+| F. Terminación durante cancelación pendiente | NO VERIFICADO | Cancelación selectiva aprobada es cooperativa, no kill abrupto. |
+
+Matriz de cancelación (requisito de 13 ventanas): Queued explícito, credenciales, espera de semáforo HTTP, solicitud, lectura de cuerpo, paginación, backoff, rate-limit, espera de persistencia, transacción SQLite, procesamiento parcial, cierre ordenado durante sync y carrera cancelación/finalización: **NO CERTIFICADO de extremo a extremo**. La prueba de cancelación selectiva demuestra retención de caché stale en un escenario; las pruebas del cliente de HTTP muestran que se pasa CancellationToken a send/read y semáforos, pero no sustituyen una cancelación determinista en cada barrera. No se afirma una regresión funcional.
+
+### Validación acumulada y límites
+
+Según los resultados manuales entregados, build Release (8 proyectos), las 170 pruebas anteriores, React build/lint y el model check de EF Core finalizaron correctamente; no hubo cambios de código ni migraciones en esta actualización documental. `git diff --check` se ejecuta al registrar este addendum. La evidencia de `has-pending-model-changes` permanece correspondiente a la corrida documentada; no se volvió a ejecutar EF. React Doctor sigue pendiente por DNS y es auxiliar no bloqueante.
+
+**Dictamen actualizado: PARCIAL.** Está aprobada la suite manual acumulada y el benchmark durable sintético, además de la cobertura de migraciones/seguridad indicada. No se satisface el criterio de cierre porque los seis crashes del worker y las 13 ventanas de cancelación no se implementaron/probaron. Para cerrar, el siguiente paso autorizado debe añadir un harness estrictamente Testing-only y ejecutar procesos hijo con SQLite temporal, completar barreras deterministas de cancelación y obtener TRX nuevo sobre el commit candidato. No usar SQLite Personal, GitHub real ni credenciales.

@@ -185,6 +185,14 @@ No declarar escalabilidad certificada solo porque una llamada responde HTTP 200.
 
 Dictamen de la estabilización A.13.1: **PARCIAL** hasta completar suite .NET, benchmark y cierres/cancelaciones pendientes. No iniciar A.14 ni REL-02B con base en este addendum.
 
+### Addendum REL-02A.13.2 — evidencia Windows y brechas restantes (2026-11-25)
+
+La ejecución manual certificada desde PowerShell normal produjo cuatro TRX completos: 41 Unit, 3 Launcher, 125 Integration excluyendo benchmark y 1 benchmark durable independiente (170/170; cero fallo/aborto/omitida; código de salida 0). El benchmark de 276 repositorios y ocho fallos simulados midió concurrencia de repositorios 1/2/3/5 con tres repeticiones; medianas 51,750/54,636/48,139/50,265 ms y picos de working set 231,333,888/248,258,560/263,208,960/270,327,808 bytes. Cada repetición hizo 277 solicitudes simuladas y persistió 276 repositorios/804 elementos. Se conserva concurrencia por defecto 3. Estas mediciones no caracterizan GitHub real ni solicitudes HTTP simultáneas; no midieron p50/p95, retries, cola/procesamiento separado o tamaño SQLite.
+
+La ejecución acumulada aprobó fixtures/migración desde 14/16/17, backup WAL, integridad/FK, rechazo de esquema futuro y puntos de crash del **host de migraciones**. No existe evidencia equivalente de crash del worker GitHub: las ventanas A–F (persistido/pre-enqueue, enqueued/pre-worker, Running, transacción de sync, resultados/pre-terminal y cancelación pendiente) siguen NO VERIFICADAS. De las trece ventanas de cancelación, solo existe evidencia parcial para cancelación selectiva cooperativa y propagación de tokens; no están certificadas barreras deterministas para todos los puntos enumerados en el informe A.13.2.
+
+Por tanto el plan técnico de durabilidad/cancelación no se considera cerrado. Siguiente paso recomendado: diseñar harness de proceso hijo Testing-only con señalización determinista y SQLite aislada; añadir fallos abruptos A–F; parametrizar barreras de cancelación e inyectar `TimeProvider`/señales sin esperas arbitrarias; ejecutar cada caso focal y después suite acumulada. Mantener el resultado **PARCIAL** hasta contar con esos resultados nuevos. Ver [informe de certificación A.13.2](../verification/REL-02A.13.2-github-final-certification.md).
+
 ## Addendum REL-02A.13.2 — diagnóstico de certificación
 
 | Área | Resultado A.13.2 | Acción pendiente |

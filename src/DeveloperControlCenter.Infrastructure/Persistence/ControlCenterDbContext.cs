@@ -29,6 +29,7 @@ public sealed class ControlCenterDbContext(DbContextOptions<ControlCenterDbConte
     public DbSet<RepositoryGitHubLink> RepositoryGitHubLinks => Set<RepositoryGitHubLink>();
     public DbSet<GitHubItem> GitHubItems => Set<GitHubItem>();
     public DbSet<GitHubSyncRun> GitHubSyncRuns => Set<GitHubSyncRun>();
+    public DbSet<GitHubSyncJob> GitHubSyncJobs => Set<GitHubSyncJob>();
     public DbSet<GitHubSyncOperationResult> GitHubSyncOperationResults => Set<GitHubSyncOperationResult>();
     public DbSet<GitHubJiraAssociation> GitHubJiraAssociations => Set<GitHubJiraAssociation>();
     public DbSet<EnvironmentConfiguration> DeploymentEnvironments => Set<EnvironmentConfiguration>();
@@ -276,11 +277,28 @@ public sealed class ControlCenterDbContext(DbContextOptions<ControlCenterDbConte
             entity.Property(x => x.CorrelationId).HasMaxLength(64).IsRequired();
             entity.Property(x => x.SafeMessage).HasMaxLength(500);
             entity.Property(x => x.TargetRepositoryIdsJson).HasMaxLength(8192);
+            entity.Property(x => x.CurrentOperation).HasMaxLength(80);
             entity.HasIndex(x => x.ScopeProjectId);
             entity.Property(x => x.StartedAtUtc).HasConversion(value => value.ToUnixTimeMilliseconds(), value => DateTimeOffset.FromUnixTimeMilliseconds(value)).HasColumnType("INTEGER");
             entity.HasIndex(x => new { x.InstallationId, x.StartedAtUtc });
             entity.HasIndex(x => x.InstallationId).IsUnique().HasFilter("\"State\" = 0");
             entity.HasOne(x => x.Installation).WithMany().HasForeignKey(x => x.InstallationId).OnDelete(DeleteBehavior.Cascade);
+        });
+        modelBuilder.Entity<GitHubSyncJob>(entity =>
+        {
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.Mode).HasMaxLength(32).IsRequired();
+            entity.Property(x => x.ScopeJson).HasMaxLength(8192).IsRequired();
+            entity.Property(x => x.IdempotencyKey).HasMaxLength(128).IsRequired();
+            entity.Property(x => x.PayloadHash).HasMaxLength(64).IsRequired();
+            entity.Property(x => x.SafeMessage).HasMaxLength(500);
+            entity.Property(x => x.CurrentOperation).HasMaxLength(80);
+            entity.Property(x => x.FailureKind).HasMaxLength(80);
+            entity.HasIndex(x => new { x.InstallationId, x.IdempotencyKey }).IsUnique();
+            entity.HasIndex(x => new { x.InstallationId, x.RequestedAtUtc });
+            entity.HasIndex(x => x.InstallationId).IsUnique().HasFilter("\"State\" IN (0, 1, 2)");
+            entity.HasOne<GitHubInstallation>().WithMany().HasForeignKey(x => x.InstallationId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne<GitHubSyncRun>().WithMany().HasForeignKey(x => x.RunId).OnDelete(DeleteBehavior.SetNull);
         });
         modelBuilder.Entity<GitHubSyncOperationResult>(entity =>
         {

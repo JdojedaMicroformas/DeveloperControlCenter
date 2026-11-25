@@ -288,9 +288,11 @@ public sealed class GitHubApplicationService(ControlCenterDbContext database, IG
 
         var targetSet = targetIds?.ToHashSet();
         var itemCount = 0;
+        var activeRepositoryFetches = new ConcurrentDictionary<long, byte>();
         if (mode != GitHubSyncRunMode.Full && targetIds is { Count: 0 })
         {
             run.State = GitHubSyncRunState.Succeeded;
+            run.LastProgressAtUtc = timeProvider.GetUtcNow();
             run.SafeMessage = mode switch
             {
                 GitHubSyncRunMode.Monitored => "No hay repositorios monitoreados y disponibles para sincronizar.",
@@ -325,6 +327,9 @@ public sealed class GitHubApplicationService(ControlCenterDbContext database, IG
                 if (attempts.Count == 0) AddFailure(null, ex.Operation ?? "LoadCredential", ex.Category, ex.PublicMessage); else EnsureFailure(attempts, null, ex);
                 run.RepositoriesDiscovered = targetIds?.Count ?? installation.Repositories.Count;
                 run.RepositoriesFailed = run.RepositoriesDiscovered;
+                run.RepositoriesPending = 0;
+                run.LastProgressAtUtc = timeProvider.GetUtcNow();
+                run.RateLimitResetAtUtc = installation.RateLimitResetAtUtc;
                 run.State = GitHubSyncRunState.Failed; run.SafeMessage = SanitizeDiagnostic(ex.PublicMessage); FlushAll(); CompleteRun(run, timer);
                 await database.SaveChangesAsync(cancellationToken); throw;
             }
@@ -368,6 +373,9 @@ public sealed class GitHubApplicationService(ControlCenterDbContext database, IG
                     Flush(missingId);
                 }
             }
+            run.RepositoriesPending = Math.Max(0, run.RepositoriesDiscovered - run.RepositoriesSucceeded - run.RepositoriesFailed);
+            run.LastProgressAtUtc = timeProvider.GetUtcNow();
+            run.RateLimitResetAtUtc = installation.RateLimitResetAtUtc;
             await database.SaveChangesAsync(cancellationToken);
 
             var fetchChannel = Channel.CreateBounded<(RemoteGitHubRepository Repository, IReadOnlyList<RemoteGitHubItem>? Items, GitHubRemoteException? Error)>(
@@ -379,6 +387,7 @@ public sealed class GitHubApplicationService(ControlCenterDbContext database, IG
                 {
                     await Parallel.ForEachAsync(remoteRepositories, new ParallelOptions { MaxDegreeOfParallelism = _repositoryConcurrency, CancellationToken = fetchCancellation.Token }, async (remote, ct) =>
                     {
+                        activeRepositoryFetches.TryAdd(remote.Id, 0);
                         IReadOnlyList<RemoteGitHubItem>? items = null; GitHubRemoteException? error = null;
                         try { items = await client.GetRepositoryItemsAsync(remote.Owner, remote.Name, ct, remote.Id); }
                         catch (GitHubRemoteException ex) { error = ex; }
@@ -423,6 +432,13 @@ public sealed class GitHubApplicationService(ControlCenterDbContext database, IG
                         }
                         lock (attemptsGate) EnsureFailure(attempts, remote.Id, ex);
                     }
+                    activeRepositoryFetches.TryRemove(remote.Id, out _);
+                    run.RepositoriesInProgress = activeRepositoryFetches.Count;
+                    run.RepositoriesPending = Math.Max(0, run.RepositoriesDiscovered - run.RepositoriesSucceeded - run.RepositoriesFailed - run.RepositoriesInProgress);
+                    run.CurrentRepositoryId = activeRepositoryFetches.Count == 1 ? activeRepositoryFetches.Keys.FirstOrDefault() : null;
+                    run.CurrentOperation = activeRepositoryFetches.IsEmpty ? null : "GetRepositoryItems";
+                    run.LastProgressAtUtc = timeProvider.GetUtcNow();
+                    run.RateLimitResetAtUtc = installation.RateLimitResetAtUtc;
                     Flush(remote.Id); run.ItemsProcessed = itemCount; run.HttpRequestCount = Volatile.Read(ref httpRequestCount); await database.SaveChangesAsync(cancellationToken);
                 }
             }
@@ -442,6 +458,12 @@ public sealed class GitHubApplicationService(ControlCenterDbContext database, IG
             if (hasFailures) run.SafeMessage = "Algunos repositorios conservaron su caché anterior; consulta los diagnósticos de la ejecución.";
             else run.SafeMessage = mode == GitHubSyncRunMode.Full ? null : "Los repositorios seleccionados se recuperaron correctamente.";
             var completedAt = timeProvider.GetUtcNow();
+            run.RepositoriesPending = 0;
+            run.RepositoriesInProgress = 0;
+            run.CurrentRepositoryId = null;
+            run.CurrentOperation = null;
+            run.LastProgressAtUtc = completedAt;
+            run.RateLimitResetAtUtc = installation.RateLimitResetAtUtc;
             if (mode == GitHubSyncRunMode.Full)
             {
                 installation.LastFullSyncAtUtc = completedAt;
@@ -452,6 +474,13 @@ public sealed class GitHubApplicationService(ControlCenterDbContext database, IG
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
+            run.RepositoriesInProgress = 0;
+            run.RepositoriesPending = 0;
+            run.RepositoriesCancelled = Math.Max(0, run.RepositoriesDiscovered - run.RepositoriesSucceeded - run.RepositoriesFailed - run.RepositoriesSkipped);
+            run.CurrentRepositoryId = null;
+            run.CurrentOperation = null;
+            run.LastProgressAtUtc = timeProvider.GetUtcNow();
+            run.RateLimitResetAtUtc = installation.RateLimitResetAtUtc;
             FlushAll(); run.State = GitHubSyncRunState.Cancelled; run.SafeMessage = "La sincronización fue cancelada."; CompleteRun(run, timer);
             await database.SaveChangesAsync(CancellationToken.None); throw;
         }
@@ -644,11 +673,11 @@ public sealed class GitHubApplicationService(ControlCenterDbContext database, IG
 
     private async Task<GitHubInstallation> GetInstallationAsync(Guid id, CancellationToken cancellationToken) => await database.GitHubInstallations.Include(x => x.Repositories).SingleOrDefaultAsync(x => x.Id == id, cancellationToken) ?? throw new KeyNotFoundException();
     private static GitHubInstallationView View(GitHubInstallation x) => new(x.Id, x.Name, x.AppId, x.InstallationId, x.AccountLogin, x.State, x.LastError, x.LastTestedAtUtc, x.LastSuccessfulSyncAtUtc, x.RateLimitResetAtUtc, x.Repositories.Count);
-    private static GitHubSyncRunView RunView(GitHubSyncRun x) => new(x.Id, x.InstallationId, x.CorrelationId, x.Mode.ToString(), x.TargetRepositoryIdsJson is null ? [] : System.Text.Json.JsonSerializer.Deserialize<long[]>(x.TargetRepositoryIdsJson) ?? [], x.ScopeProjectId, x.StartedAtUtc, x.CompletedAtUtc, x.DurationMilliseconds, x.State.ToString(), x.RepositoriesDiscovered, x.RepositoriesSucceeded, x.RepositoriesFailed, x.ItemsProcessed, x.HttpRequestCount, x.SafeMessage);
+    private static GitHubSyncRunView RunView(GitHubSyncRun x) => new(x.Id, x.InstallationId, x.CorrelationId, x.Mode.ToString(), x.TargetRepositoryIdsJson is null ? [] : System.Text.Json.JsonSerializer.Deserialize<long[]>(x.TargetRepositoryIdsJson) ?? [], x.ScopeProjectId, x.StartedAtUtc, x.CompletedAtUtc, x.DurationMilliseconds, x.State.ToString(), x.RepositoriesDiscovered, x.RepositoriesSucceeded, x.RepositoriesFailed, x.ItemsProcessed, x.HttpRequestCount, x.SafeMessage, x.RepositoriesPending, x.RepositoriesInProgress, x.RepositoriesSkipped, x.RepositoriesCancelled, x.LastProgressAtUtc, x.RateLimitResetAtUtc, x.CurrentRepositoryId, x.CurrentOperation);
     private static GitHubSyncOperationView OperationView(GitHubSyncOperationResult x, string? repositoryName) => new(x.Id, x.GitHubRepositoryId, repositoryName, x.Operation, x.HttpMethod, x.RequestCount, x.RetryCount, x.DurationMilliseconds, x.Result, x.HttpStatusCode, x.ErrorCategory?.ToString(), x.SafeMessage, x.GitHubRequestId, x.RateLimitLimit, x.RateLimitRemaining, x.RateLimitResetAtUtc, x.RateLimitUsed, x.RateLimitResource, x.RetryAfterSeconds);
     private void CompleteRun(GitHubSyncRun run, Stopwatch timer)
     {
-        timer.Stop(); run.CompletedAtUtc = timeProvider.GetUtcNow(); run.DurationMilliseconds = (long)timer.Elapsed.TotalMilliseconds;
+        timer.Stop(); run.CompletedAtUtc = timeProvider.GetUtcNow(); run.DurationMilliseconds = (long)timer.Elapsed.TotalMilliseconds; run.LastProgressAtUtc = run.CompletedAtUtc;
     }
     private static string SanitizeDiagnostic(string? value)
     {

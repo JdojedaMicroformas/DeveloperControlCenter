@@ -38,3 +38,11 @@ Una sincronización de cientos de repositorios excede el tiempo razonable de un 
 ## Validación
 
 La evidencia y limitaciones quedan registradas en `docs/verification/REL-02A.13-github-sync-optimization.md`. El benchmark simulado valida concurrencia 1/2/3/5 y el gate global; la suite de persistencia se mantiene separada. No se usó GitHub real ni SQLite Personal.
+
+## Addendum — REL-02A.13.1 (2026-11-24)
+
+Se sustituye la cola únicamente en memoria como fuente de verdad por `GitHubSyncJob` persistido en SQLite antes de devolver HTTP 202. El canal acotado contiene solo IDs para despacho. Se usa idempotencia por instalación y hash del alcance, índice único filtrado para un job activo por instalación y transición condicional `Queued → Running`. Una aceptación cuyo canal ya no admite el ID se marca `Interrupted` y devuelve 503; los duplicados con mismo payload devuelven el registro existente y un payload distinto produce 409.
+
+Los endpoints síncronos se conservan por compatibilidad, pero admiten y esperan el mismo job. El arranque marca trabajos activos como `Interrupted`, conserva el alcance/progreso y no los reanuda automáticamente. El usuario puede pedir un retry explícito que genera otra ejecución.
+
+El progreso relevante se persiste por repositorio en el run y se proyecta al job; no se escribe por cada request. `WaitingForRateLimit` no se introduce como estado: se expone el reset conocido. Se agregaron las migraciones 18 y 19. El índice y la reconciliación tienen evidencia de código y una prueba aislada aprobada de admisión/idempotencia/reinicio. La suite completa, benchmark end-to-end, pruebas de proceso hijo para cierres abruptos y certificación de todas las ventanas de cancelación siguen sin completarse; por tanto, esta decisión conserva dictamen de implementación **PARCIAL** hasta obtener esos resultados. La evidencia está en `docs/verification/REL-02A.13.1-github-sync-durability.md`.

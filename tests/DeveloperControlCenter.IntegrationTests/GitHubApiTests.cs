@@ -66,6 +66,103 @@ public sealed class GitHubApiTests
     }
 
     [Fact]
+    public async Task Durable276RepositoryBenchmarkMeasuresAcceptedThroughSqliteTerminalAtEachConcurrency()
+    {
+        var rows = new List<(int Concurrency, long Milliseconds, long PeakWorkingSetBytes, int HttpRequests, int MaxRepositoryConcurrency)>();
+        foreach (var concurrency in new[] { 1, 2, 3, 5 })
+        foreach (var repetition in Enumerable.Range(1, 3))
+        {
+            var directory = Path.Combine(Path.GetTempPath(), $"dcc-github-e2e-{Guid.NewGuid():N}"); Directory.CreateDirectory(directory);
+            var databasePath = Path.Combine(directory, "api.db");
+            var remote = new FakeRemote { RepositoryCount = 276, RepositoryItemsDelay = TimeSpan.FromMilliseconds(3), FailRepositoryIds = Enumerable.Range(0, 8).Select(index => 10_000L + index).ToHashSet() };
+            var stopwatch = new Stopwatch();
+            long peakWorkingSet = Process.GetCurrentProcess().WorkingSet64;
+            using var sampleStop = new CancellationTokenSource();
+            using var process = Process.GetCurrentProcess();
+            var sampler = Task.Run(async () =>
+            {
+                while (!sampleStop.IsCancellationRequested)
+                {
+                    process.Refresh(); InterlockedExtensions.Max(ref peakWorkingSet, process.WorkingSet64);
+                    try { await Task.Delay(10, sampleStop.Token); } catch (OperationCanceledException) { break; }
+                }
+            });
+            try
+            {
+                using (var factory = new GitHubApiFactory(databasePath, remote, maxConcurrentRepositories: concurrency))
+                using (var client = factory.CreateClient())
+                using (var rsa = RSA.Create(2048))
+                {
+                    using var created = await client.PostAsJsonAsync("/api/github/installations", new GitHubInstallationInput($"Benchmark {concurrency}-{repetition}", 1, 50_000 + concurrency * 10 + repetition, rsa.ExportRSAPrivateKeyPem()));
+                    created.EnsureSuccessStatusCode();
+                    using var installation = System.Text.Json.JsonDocument.Parse(await created.Content.ReadAsStringAsync());
+                    var installationId = installation.RootElement.GetProperty("id").GetGuid();
+                    using var accepted = await client.PostAsJsonAsync($"/api/github/installations/{installationId}/sync-jobs/full", new { });
+                    Assert.Equal(HttpStatusCode.Accepted, accepted.StatusCode);
+                    using var acceptedJson = System.Text.Json.JsonDocument.Parse(await accepted.Content.ReadAsStringAsync());
+                    var jobId = acceptedJson.RootElement.GetProperty("jobId").GetGuid();
+                    stopwatch.Start();
+                    var deadline = DateTimeOffset.UtcNow.AddMinutes(2);
+                    string jobBody = "{}";
+                    while (DateTimeOffset.UtcNow < deadline)
+                    {
+                        jobBody = await (await client.GetAsync($"/api/github/sync-jobs/{jobId}")).Content.ReadAsStringAsync();
+                        using var polled = System.Text.Json.JsonDocument.Parse(jobBody);
+                        if (polled.RootElement.GetProperty("job").GetProperty("state").GetString() is "Succeeded" or "PartialSuccess" or "Failed") break;
+                        await Task.Delay(10);
+                    }
+                    stopwatch.Stop();
+                    using var finalStatus = System.Text.Json.JsonDocument.Parse(jobBody);
+                    var job = finalStatus.RootElement.GetProperty("job");
+                    Assert.Equal("PartialSuccess", job.GetProperty("state").GetString());
+                    Assert.Equal(276, job.GetProperty("repositoriesDiscovered").GetInt32());
+                    Assert.Equal(268, job.GetProperty("repositoriesSucceeded").GetInt32());
+                    Assert.Equal(8, job.GetProperty("repositoriesFailed").GetInt32());
+                    Assert.Equal(804, job.GetProperty("itemsProcessed").GetInt32());
+                    Assert.Equal(277, job.GetProperty("httpRequestCount").GetInt32());
+                }
+
+                await using var independent = new Microsoft.Data.Sqlite.SqliteConnection(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder
+                {
+                    DataSource = databasePath, Mode = Microsoft.Data.Sqlite.SqliteOpenMode.ReadOnly, Pooling = false
+                }.ToString());
+                await independent.OpenAsync();
+                async Task<long> ScalarAsync(string sql)
+                {
+                    await using var command = independent.CreateCommand(); command.CommandText = sql;
+                    return Convert.ToInt64(await command.ExecuteScalarAsync());
+                }
+                await using (var check = independent.CreateCommand())
+                {
+                    check.CommandText = "PRAGMA integrity_check";
+                    Assert.Equal("ok", Convert.ToString(await check.ExecuteScalarAsync()));
+                    check.CommandText = "PRAGMA foreign_key_check";
+                    await using var foreignKeys = await check.ExecuteReaderAsync(); Assert.False(await foreignKeys.ReadAsync());
+                }
+                Assert.Equal(276, await ScalarAsync("SELECT COUNT(*) FROM GitHubRepositories"));
+                Assert.Equal(804, await ScalarAsync("SELECT COUNT(*) FROM GitHubItems"));
+                Assert.Equal(1, await ScalarAsync("SELECT COUNT(*) FROM GitHubSyncRuns WHERE State = 2 AND RepositoriesSucceeded = 268 AND RepositoriesFailed = 8"));
+                Assert.Equal(1, await ScalarAsync("SELECT COUNT(*) FROM GitHubSyncJobs WHERE State = 4 AND RepositoriesSucceeded = 268 AND RepositoriesFailed = 8"));
+                rows.Add((concurrency, stopwatch.ElapsedMilliseconds, peakWorkingSet, remote.RequestCount, remote.MaxConcurrentRepositoryReads));
+            }
+            finally
+            {
+                sampleStop.Cancel(); await sampler;
+                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                if (Directory.Exists(directory)) Directory.Delete(directory, true);
+            }
+        }
+
+        foreach (var group in rows.GroupBy(row => row.Concurrency).OrderBy(group => group.Key))
+        {
+            var values = group.Select(row => row.Milliseconds).Order().ToArray();
+            _output.WriteLine($"SQLite end-to-end concurrency={group.Key}; repetitions_ms=[{string.Join(',', values)}]; median_ms={values[1]}; min_ms={values[0]}; max_ms={values[^1]}; variability_ms={values[^1] - values[0]}; peak_process_working_set_bytes={group.Max(row => row.PeakWorkingSetBytes)}; HTTP={string.Join(',', group.Select(row => row.HttpRequests))}; max_repo_concurrency={group.Max(row => row.MaxRepositoryConcurrency)}; failures_per_run=8; persisted_repo/items=276/804");
+            Assert.All(group, row => Assert.InRange(row.MaxRepositoryConcurrency, 1, group.Key));
+            Assert.All(group, row => Assert.Equal(277, row.HttpRequests));
+        }
+    }
+
+    [Fact]
     public async Task BackgroundSyncReturnsAcceptedAndExposesQueryableProgressAndCancellation()
     {
         var directory = Path.Combine(Path.GetTempPath(), $"dcc-github-jobs-{Guid.NewGuid():N}"); Directory.CreateDirectory(directory);
@@ -97,6 +194,81 @@ public sealed class GitHubApiTests
             Assert.Equal("Succeeded", status.RootElement.GetProperty("job").GetProperty("state").GetString());
             Assert.NotEqual(Guid.Empty, status.RootElement.GetProperty("progress").GetProperty("id").GetGuid());
             Assert.True(remote.MaxConcurrentRepositoryReads is > 1 and <= 3);
+        }
+        finally { Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); if (Directory.Exists(directory)) Directory.Delete(directory, true); }
+    }
+
+    [Fact]
+    public async Task DurableJobAdmissionIsIdempotentAndRestartReconcilesQueuedScopeWithoutExecutingIt()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"dcc-github-durable-{Guid.NewGuid():N}"); Directory.CreateDirectory(directory);
+        var databasePath = Path.Combine(directory, "api.db");
+        var remote = new FakeRemote { RepositoryCount = 1 };
+        try
+        {
+            Guid installationId;
+            Guid jobId;
+            using (var factory = new GitHubApiFactory(databasePath, remote))
+            using (var client = factory.CreateClient())
+            using (var rsa = RSA.Create(2048))
+            {
+                using var created = await client.PostAsJsonAsync("/api/github/installations", new GitHubInstallationInput("Durable", 1, 7, rsa.ExportRSAPrivateKeyPem()));
+                created.EnsureSuccessStatusCode();
+                using var installation = System.Text.Json.JsonDocument.Parse(await created.Content.ReadAsStringAsync());
+                installationId = installation.RootElement.GetProperty("id").GetGuid();
+                var request = new HttpRequestMessage(HttpMethod.Post, $"/api/github/installations/{installationId}/sync-jobs/full") { Content = JsonContent.Create(new { }) };
+                request.Headers.Add("Idempotency-Key", "durable-test-key");
+                using var accepted = await client.SendAsync(request);
+                Assert.Equal(HttpStatusCode.Accepted, accepted.StatusCode);
+                using var acceptedJson = System.Text.Json.JsonDocument.Parse(await accepted.Content.ReadAsStringAsync());
+                jobId = acceptedJson.RootElement.GetProperty("jobId").GetGuid();
+
+                var duplicateRequest = new HttpRequestMessage(HttpMethod.Post, $"/api/github/installations/{installationId}/sync-jobs/full") { Content = JsonContent.Create(new { }) };
+                duplicateRequest.Headers.Add("Idempotency-Key", "durable-test-key");
+                using var duplicate = await client.SendAsync(duplicateRequest);
+                Assert.Equal(HttpStatusCode.Accepted, duplicate.StatusCode);
+                using var duplicateJson = System.Text.Json.JsonDocument.Parse(await duplicate.Content.ReadAsStringAsync());
+                Assert.Equal(jobId, duplicateJson.RootElement.GetProperty("jobId").GetGuid());
+
+                var conflictRequest = new HttpRequestMessage(HttpMethod.Post, $"/api/github/installations/{installationId}/sync-jobs/discover") { Content = JsonContent.Create(new { }) };
+                conflictRequest.Headers.Add("Idempotency-Key", "durable-test-key");
+                using var conflict = await client.SendAsync(conflictRequest);
+                Assert.Equal(HttpStatusCode.Conflict, conflict.StatusCode);
+                await using var database = factory.Services.GetRequiredService<IDbContextFactory<ControlCenterDbContext>>().CreateDbContext();
+                var persisted = await database.GitHubSyncJobs.SingleAsync(job => job.Id == jobId);
+                Assert.Equal("Full", persisted.Mode);
+                Assert.Contains(installationId.ToString(), persisted.ScopeJson, StringComparison.OrdinalIgnoreCase);
+                var deadline = DateTimeOffset.UtcNow.AddSeconds(10);
+                while (persisted.State is GitHubSyncJobState.Queued or GitHubSyncJobState.Running or GitHubSyncJobState.CancelRequested && DateTimeOffset.UtcNow < deadline)
+                {
+                    await Task.Delay(25);
+                    await database.Entry(persisted).ReloadAsync();
+                }
+                Assert.Contains(persisted.State, new[] { GitHubSyncJobState.Succeeded, GitHubSyncJobState.PartialSuccess, GitHubSyncJobState.Failed });
+            }
+
+            var pendingId = Guid.NewGuid();
+            var pendingScope = System.Text.Json.JsonSerializer.Serialize(new { installationId, mode = "Full", repositoryIds = (long[]?)null, projectId = (Guid?)null }, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+            await using (var oldSchema = new ControlCenterDbContext(new DbContextOptionsBuilder<ControlCenterDbContext>()
+                .UseSqlite(TestingSqliteDatabase.ConnectionString(databasePath)).Options))
+            {
+                oldSchema.GitHubSyncJobs.Add(new GitHubSyncJob
+                {
+                    Id = pendingId, InstallationId = installationId, Mode = "Full", ScopeJson = pendingScope,
+                    IdempotencyKey = "restart-pending", PayloadHash = Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(pendingScope))),
+                    RequestedAtUtc = DateTimeOffset.UtcNow.AddSeconds(1), State = GitHubSyncJobState.Queued
+                });
+                await oldSchema.SaveChangesAsync();
+            }
+            var requestCountBeforeRestart = remote.RequestCount;
+            using (var factory = new GitHubApiFactory(databasePath, remote))
+            using (var client = factory.CreateClient())
+            {
+                using var latest = System.Text.Json.JsonDocument.Parse(await (await client.GetAsync($"/api/github/installations/{installationId}/sync-jobs/latest")).Content.ReadAsStringAsync());
+                Assert.Equal(pendingId, latest.RootElement.GetProperty("job").GetProperty("jobId").GetGuid());
+                Assert.Equal("Interrupted", latest.RootElement.GetProperty("job").GetProperty("state").GetString());
+                Assert.Equal(requestCountBeforeRestart, remote.RequestCount);
+            }
         }
         finally { Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); if (Directory.Exists(directory)) Directory.Delete(directory, true); }
     }
@@ -534,12 +706,26 @@ public sealed class GitHubApiTests
 
             fakeRemote.RepositoryListEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             fakeRemote.RepositoryListGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            using var cancellation = new CancellationTokenSource();
-            var request = client.PostAsJsonAsync($"/api/github/installations/{installationId}/repositories/retry", new GitHubRecoveryRequest(ids), cancellation.Token);
+            using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/github/installations/{installationId}/sync-jobs/retry-selected") { Content = JsonContent.Create(new GitHubRecoveryRequest(ids)) };
+            using var accepted = await client.SendAsync(request);
+            Assert.Equal(HttpStatusCode.Accepted, accepted.StatusCode);
+            using var acceptedJson = System.Text.Json.JsonDocument.Parse(await accepted.Content.ReadAsStringAsync());
+            var jobId = acceptedJson.RootElement.GetProperty("jobId").GetGuid();
             await fakeRemote.RepositoryListEntered.Task.WaitAsync(TimeSpan.FromSeconds(10));
-            cancellation.Cancel();
+            using var cancel = await client.PostAsync($"/api/github/sync-jobs/{jobId}/cancel", null);
+            Assert.Equal(HttpStatusCode.NoContent, cancel.StatusCode);
             fakeRemote.RepositoryListGate.SetResult();
-            try { await request; } catch (OperationCanceledException) { }
+            var deadline = DateTimeOffset.UtcNow.AddSeconds(10);
+            string jobJson = "{}";
+            while (DateTimeOffset.UtcNow < deadline)
+            {
+                jobJson = await (await client.GetAsync($"/api/github/sync-jobs/{jobId}")).Content.ReadAsStringAsync();
+                using var polledJob = System.Text.Json.JsonDocument.Parse(jobJson);
+                if (polledJob.RootElement.GetProperty("job").GetProperty("state").GetString() is "Cancelled" or "Interrupted") break;
+                await Task.Delay(25);
+            }
+            using var finalJob = System.Text.Json.JsonDocument.Parse(jobJson);
+            Assert.Equal("Cancelled", finalJob.RootElement.GetProperty("job").GetProperty("state").GetString());
 
             using var runs = System.Text.Json.JsonDocument.Parse(await (await client.GetAsync($"/api/github/installations/{installationId}/sync-runs?page=1&pageSize=10")).Content.ReadAsStringAsync());
             Assert.Equal("Cancelled", runs.RootElement[0].GetProperty("state").GetString());

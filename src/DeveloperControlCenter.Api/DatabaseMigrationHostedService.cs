@@ -64,7 +64,6 @@ public sealed class DatabaseMigrationHostedService(
     {
         await using var database = await contextFactory.CreateDbContextAsync(cancellationToken);
         var interruptedRuns = await database.GitHubSyncRuns.Where(run => run.State == GitHubSyncRunState.Running).ToListAsync(cancellationToken);
-        if (interruptedRuns.Count == 0) return;
         var now = timeProvider.GetUtcNow();
         foreach (var run in interruptedRuns)
         {
@@ -83,6 +82,51 @@ public sealed class DatabaseMigrationHostedService(
             await repositories.ExecuteUpdateAsync(update => update.SetProperty(repository => repository.LastError, run.SafeMessage).SetProperty(repository => repository.LastErrorAtUtc, now), cancellationToken);
             var repositoryIds = await repositories.Select(repository => repository.GitHubId).ToArrayAsync(cancellationToken);
             await database.GitHubItems.Where(item => repositoryIds.Contains(item.GitHubRepositoryId)).ExecuteUpdateAsync(update => update.SetProperty(item => item.IsStale, true), cancellationToken);
+        }
+        var interruptedJobs = await database.GitHubSyncJobs.Where(job => job.State == GitHubSyncJobState.Queued ||
+            job.State == GitHubSyncJobState.Running || job.State == GitHubSyncJobState.CancelRequested).ToListAsync(cancellationToken);
+        foreach (var job in interruptedJobs)
+        {
+            if (job.RunId is null && job.StartedAtUtc is { } startedAt)
+                job.RunId = await database.GitHubSyncRuns.AsNoTracking().Where(run => run.InstallationId == job.InstallationId && run.StartedAtUtc >= startedAt)
+                    .OrderBy(run => run.StartedAtUtc).Select(run => (Guid?)run.Id).FirstOrDefaultAsync(cancellationToken);
+            if (job.RunId is { } runId)
+            {
+                var run = await database.GitHubSyncRuns.AsNoTracking().SingleOrDefaultAsync(item => item.Id == runId, cancellationToken);
+                if (run is not null)
+                {
+                    job.RepositoriesDiscovered = run.RepositoriesDiscovered;
+                    job.RepositoriesPending = run.RepositoriesPending;
+                    job.RepositoriesInProgress = run.RepositoriesInProgress;
+                    job.RepositoriesSucceeded = run.RepositoriesSucceeded;
+                    job.RepositoriesFailed = run.RepositoriesFailed;
+                    job.RepositoriesSkipped = run.RepositoriesSkipped;
+                    job.RepositoriesCancelled = run.RepositoriesCancelled;
+                    job.HttpRequestCount = run.HttpRequestCount;
+                    job.ItemsProcessed = run.ItemsProcessed;
+                    job.RateLimitResetAtUtc = run.RateLimitResetAtUtc;
+                    if (run.State is GitHubSyncRunState.Succeeded or GitHubSyncRunState.PartialSuccess or GitHubSyncRunState.Failed or GitHubSyncRunState.Cancelled)
+                    {
+                        job.State = run.State switch
+                        {
+                            GitHubSyncRunState.Succeeded => GitHubSyncJobState.Succeeded,
+                            GitHubSyncRunState.PartialSuccess => GitHubSyncJobState.PartialSuccess,
+                            GitHubSyncRunState.Cancelled => GitHubSyncJobState.Cancelled,
+                            _ => GitHubSyncJobState.Failed
+                        };
+                        job.CompletedAtUtc = run.CompletedAtUtc ?? now;
+                        job.LastProgressAtUtc = run.LastProgressAtUtc ?? job.CompletedAtUtc;
+                        job.SafeMessage = run.SafeMessage;
+                        continue;
+                    }
+                }
+            }
+            job.State = GitHubSyncJobState.Interrupted;
+            job.CompletedAtUtc = now;
+            job.LastProgressAtUtc = now;
+            job.RepositoriesInProgress = 0;
+            job.FailureKind ??= "Interrupted";
+            job.SafeMessage = "DCC se reinició antes de completar este trabajo. El alcance quedó conservado; inicia otra ejecución explícitamente si deseas reintentar.";
         }
         await database.SaveChangesAsync(cancellationToken);
     }

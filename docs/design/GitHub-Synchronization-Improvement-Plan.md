@@ -169,3 +169,18 @@ Orden recomendado: A.10 (observabilidad) → A.11 (resiliencia) → A.12 (selecc
 ## Criterio general de cierre
 
 No declarar escalabilidad certificada solo porque una llamada responde HTTP 200. Se requiere ejecución sin stale inexplicado en un alcance acordado, resultados por repo auditables, rate-limit/resiliencia verificables con simulación y mediciones reproducibles de requests/latencia/memoria/SQLite. Los datos ausentes, permisos no inspeccionables y repositorios no monitoreados deben mostrarse como desconocidos o fuera de alcance, no como éxito.
+
+## Addendum REL-02A.13.1 — estado de durabilidad
+
+| Capacidad | Estado actualizado | Evidencia / brecha |
+|---|---|---|
+| Admisión durable antes de 202 | Implementada | `GitHubSyncJob` se guarda antes de responder; prueba HTTP/SQLite focal pasó 1/1. |
+| Idempotencia y unicidad por instalación | Implementada | Hash de alcance y restricciones únicas; repetición misma carga y conflicto de carga distinta ejercitados en la prueba focal. |
+| Reconciliación tras reinicio | Implementada, parcialmente probada | Job Queued sintético se recupera como Interrupted sin ejecutar remoto. Falta cierre abrupto con proceso hijo en todas las ventanas. |
+| Rutas modernas y heredadas | Enrutadas al pipeline durable | Rutas legadas esperan el mismo job; revisión de código hecha, prueba consolidada no completada. |
+| Progreso | Persistido por job/run a granularidad de repositorio | Campos de contadores, operación y reset disponibles; falta ejecución completa de los escenarios de progreso tras reinicio. |
+| Cancelación | Implementación presente | `CancelledSelectiveRecoveryRecordsCancelledAndRetainsStaleCache` pasó 1/1; ventanas críticas de credenciales, semáforo, body, paginación, backoff/rate limit, persistencia y shutdown aún no certificadas. |
+| Benchmark 276/8 a concurrencia 1/2/3/5 | Prueba end-to-end agregada | Tres bases temporales por nivel, API 202 a terminal SQLite e integridad independiente; corrida excedió timeout, métricas no disponibles. Los tiempos remotos de A.13 son históricos y no sustituyen este resultado. |
+| Esquema | 19 migraciones versionadas | Migración/backup desde 14, 16 y 17 pasó 4/4 en SQLite temporal; no aplicadas a Personal. La suite global aún requiere completarse. |
+
+Dictamen de la estabilización A.13.1: **PARCIAL** hasta completar suite .NET, benchmark y cierres/cancelaciones pendientes. No iniciar A.14 ni REL-02B con base en este addendum.

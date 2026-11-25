@@ -13,6 +13,7 @@ public sealed class RepositoryRemote
 public enum GitHubConnectionState { NotTested, Connected, InvalidCredentials, InsufficientPermissions, Offline, RateLimited, Error }
 public enum GitHubAssociationState { Suggested, Confirmed, Dismissed }
 public enum GitHubSyncRunState { Running, Succeeded, PartialSuccess, Failed, Cancelled, Interrupted }
+public enum GitHubSyncJobState { Queued, Running, CancelRequested, Succeeded, PartialSuccess, Failed, Cancelled, Interrupted }
 public enum GitHubSyncRunMode { Full, SelectedRepositories, StaleRepositories, Discovery, Monitored, Project }
 public enum GitHubSyncErrorCategory { AuthenticationFailed, PermissionDenied, PrimaryRateLimit, SecondaryRateLimit, NotFoundOrInaccessible, EmptyRepository, ValidationError, RemoteServiceError, NetworkError, Timeout, Cancelled, PersistenceError, Unknown }
 
@@ -101,12 +102,52 @@ public sealed class GitHubSyncRun
     public long? DurationMilliseconds { get; set; }
     public GitHubSyncRunState State { get; set; } = GitHubSyncRunState.Running;
     public int RepositoriesDiscovered { get; set; }
+    public int RepositoriesPending { get; set; }
+    public int RepositoriesInProgress { get; set; }
     public int RepositoriesSucceeded { get; set; }
     public int RepositoriesFailed { get; set; }
+    public int RepositoriesSkipped { get; set; }
+    public int RepositoriesCancelled { get; set; }
+    public DateTimeOffset? LastProgressAtUtc { get; set; }
+    public DateTimeOffset? RateLimitResetAtUtc { get; set; }
+    public long? CurrentRepositoryId { get; set; }
+    public string? CurrentOperation { get; set; }
     public int ItemsProcessed { get; set; }
     public int HttpRequestCount { get; set; }
     public string? SafeMessage { get; set; }
     public ICollection<GitHubSyncOperationResult> Operations { get; set; } = new List<GitHubSyncOperationResult>();
+}
+
+/// <summary>Durable admission record for a local GitHub synchronization request.</summary>
+public sealed class GitHubSyncJob
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid InstallationId { get; set; }
+    public required string Mode { get; set; }
+    public required string ScopeJson { get; set; }
+    public required string IdempotencyKey { get; set; }
+    public required string PayloadHash { get; set; }
+    public DateTimeOffset RequestedAtUtc { get; set; }
+    public DateTimeOffset? StartedAtUtc { get; set; }
+    public DateTimeOffset? CompletedAtUtc { get; set; }
+    public DateTimeOffset? CancellationRequestedAtUtc { get; set; }
+    public GitHubSyncJobState State { get; set; } = GitHubSyncJobState.Queued;
+    public Guid? RunId { get; set; }
+    public int RepositoriesDiscovered { get; set; }
+    public int RepositoriesPending { get; set; }
+    public int RepositoriesInProgress { get; set; }
+    public int RepositoriesSucceeded { get; set; }
+    public int RepositoriesFailed { get; set; }
+    public int RepositoriesSkipped { get; set; }
+    public int RepositoriesCancelled { get; set; }
+    public int HttpRequestCount { get; set; }
+    public int ItemsProcessed { get; set; }
+    public DateTimeOffset? LastProgressAtUtc { get; set; }
+    public DateTimeOffset? RateLimitResetAtUtc { get; set; }
+    public long? CurrentRepositoryId { get; set; }
+    public string? CurrentOperation { get; set; }
+    public string? FailureKind { get; set; }
+    public string? SafeMessage { get; set; }
 }
 
 public sealed class GitHubSyncOperationResult

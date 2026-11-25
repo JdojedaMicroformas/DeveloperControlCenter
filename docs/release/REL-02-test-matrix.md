@@ -132,3 +132,20 @@ Se comprobó el launcher 0.1.2 activo y se ejecutó Test Access. Como el conecto
 | GitHub real | No se ejecuta en A.13 | NO VERIFICADO | No hubo llamadas reales ni modificaciones de credenciales/permisos. |
 
 **Dictamen REL-02A.13: PARCIAL.** Ver el informe de verificación; el benchmark no representa latencias de GitHub ni tiempos de sincronización completa con SQLite.
+
+## Resultados REL-02A.13.1 — Durabilidad de sincronización
+
+| Escenario | Tipo | Estado | Evidencia |
+|---|---|---|---|
+| Persistir antes de HTTP 202, idempotencia y reinicio de Queued | Integración HTTP + SQLite temporal | APROBADO | `DurableJobAdmissionIsIdempotentAndRestartReconcilesQueuedScopeWithoutExecutingIt`, 1/1 ejecutada en 2026-11-24; sin llamadas remotas reales. |
+| Contrato HTTP asíncrono, progreso y cancelación consultables | Integración HTTP + SQLite temporal | APROBADO | `BackgroundSyncReturnsAcceptedAndExposesQueryableProgressAndCancellation`, 1/1. |
+| Reutilización de clave con payload diferente | Integración HTTP | APROBADO | El mismo caso verifica HTTP 409. |
+| Benchmark end-to-end 276 repositorios/8 fallos, concurrencia 1/2/3/5, tres repeticiones | API simulada + SQLite independiente | NO VERIFICADO | Prueba agregada; corrida no terminó antes del timeout VSTest. No hay latencias/memoria finales disponibles. |
+| Endpoints heredados comparten cola durable | Revisión de código + suite | PARCIAL | Todas las rutas de inicio usan el queue; prueba consolidada posterior no terminó. |
+| Cancelación selectiva conservando caché stale | Integración HTTP + SQLite temporal | APROBADO | `CancelledSelectiveRecoveryRecordsCancelledAndRetainsStaleCache`, 1/1, 13 s. No cubre todas las ventanas críticas. |
+| Cancelación completa en ventanas críticas | HTTP simulado/proceso aislado | PARCIAL | Faltan escenarios de body/paginación/backoff/rate-limit/persistencia/shutdown y cierres abruptos con proceso hijo. |
+| Reconciliación de jobs y runs interrumpidos | Integración + SQLite temporal | PARCIAL | Queued sintético cubierto y aprobado; caídas abruptas por ventana y recuperación global pendientes. |
+| Migración incremental desde 17 y acumulada desde 14/16 | SQLite temporal | APROBADO EN PRUEBAS FOCALES | Prueba de preservación con fixtures desde 14, 16, 17 más backup/migración pendiente: 4/4, 38 s. Suite global no completada. No se tocaron bases persistentes. |
+| GitHub real/SQLite Personal | Fuera del alcance | NO EJECUTADO | Sin credenciales, llamadas remotas ni acceso a base Personal durante A.13.1. |
+
+**Dictamen REL-02A.13.1: PARCIAL.** Consultar `docs/verification/REL-02A.13.1-github-sync-durability.md`. Las mediciones remotas sintéticas de REL-02A.13 permanecen históricas y no equivalen al benchmark end-to-end requerido aquí.

@@ -3,6 +3,7 @@ import { githubApi, type CatalogRepository, type Installation, type Item, type J
 import './github.css'
 
 const pageSize = 50
+const activeJobStates = ['Queued', 'Running', 'CancelRequested']
 
 export function GitHubPage() {
   const [installations, setInstallations] = useState<Installation[]>([])
@@ -68,7 +69,7 @@ export function GitHubPage() {
   useEffect(() => {
     if (!installationId) return
     void githubApi.syncStatus(installationId).then(setStatus).catch(() => setStatus(null))
-    void githubApi.activeSyncJob(installationId).then(job => setSyncJob(job ?? null)).catch(() => undefined)
+    void githubApi.latestSyncJob(installationId).then(job => setSyncJob(job ?? null)).catch(() => undefined)
   }, [installationId, catalog?.summary.monitored, catalog?.summary.stale])
 
   const visibleIds = useMemo(() => catalog?.items.filter(item => item.isAvailableInInstallation).map(item => item.gitHubId) ?? [], [catalog])
@@ -94,11 +95,22 @@ export function GitHubPage() {
   }
 
   async function startSync(mode: string, ids?: number[], project?: string) {
-    if (!installationId || syncJob && ['Queued', 'Running'].includes(syncJob.job.state)) return
+    if (!installationId || syncJob && activeJobStates.includes(syncJob.job.state)) return
     setBusy(true); setError(''); setNotice('')
     try {
       const job = project ? await githubApi.startProjectSync(installationId, project) : await githubApi.startSync(installationId, mode, ids)
       setSyncJob({ job, progress: null }); setNotice('Sincronización aceptada; puedes continuar usando DCC mientras se procesa.')
+    } catch (reason) { setError(message(reason)) }
+    finally { setBusy(false) }
+  }
+
+  async function retryPreviousSync() {
+    if (!syncJob || !installationId || activeJobStates.includes(syncJob.job.state)) return
+    setBusy(true); setError(''); setNotice('')
+    try {
+      const job = await githubApi.retrySyncJob(syncJob.job.jobId)
+      setSyncJob({ job, progress: null })
+      setNotice('Se creó una nueva ejecución con el alcance guardado.')
     } catch (reason) { setError(message(reason)) }
     finally { setBusy(false) }
   }
@@ -142,11 +154,11 @@ export function GitHubPage() {
   }, [installationId])
 
   useEffect(() => {
-    if (!syncJob || !['Queued', 'Running'].includes(syncJob.job.state)) return
+    if (!syncJob || !activeJobStates.includes(syncJob.job.state)) return
     const timer = window.setTimeout(() => {
       void githubApi.syncJob(syncJob.job.jobId).then(job => {
         setSyncJob(job)
-        if (!['Queued', 'Running'].includes(job.job.state)) { void refresh(); void loadDiagnostics() }
+        if (!activeJobStates.includes(job.job.state)) { void refresh(); void loadDiagnostics() }
       }).catch(reason => setError(message(reason)))
     }, 1500)
     return () => window.clearTimeout(timer)
@@ -184,7 +196,7 @@ export function GitHubPage() {
     <section className="panel gh-connection-panel"><div className="panel-heading"><div><p className="eyebrow">CONEXIÓN</p><h2>GitHub App</h2></div><span>{status?.connectionState ?? 'Sin conexión seleccionada'}</span></div>
       <div className="gh-installation-controls"><label>Instalación<select aria-label="Instalación GitHub" value={installationId} onChange={event => { setInstallationId(event.target.value); setStatus(null); setPageNumber(1); setSelectedIds([]) }}><option value="">Selecciona una instalación</option>{installations.map(item => <option key={item.id} value={item.id}>{item.name} · {item.accountLogin ?? `Installation ${item.installationId}`}</option>)}</select></label>
         <button disabled={!installationId || busy || status?.isRunning} onClick={() => void action(() => githubApi.test(installationId), 'Acceso validado.')}>Test access</button>
-        <button disabled={!installationId || busy || status?.isRunning} onClick={() => void action(async () => { const result = await githubApi.discover(installationId); setNotice(`Descubrimiento ${result.state}: ${result.repositoriesAvailable} disponibles, ${result.repositoriesUnavailable} no disponibles.`) }, 'Descubrimiento completado.')}>Discover repositories</button>
+        <button disabled={!installationId || busy || status?.isRunning} onClick={() => void startSync('discover')}>Discover repositories</button>
         <button disabled={!installationId || busy || status?.isRunning || !catalog?.summary.monitored} onClick={() => void startSync('monitored')}>Sync monitored ({catalog?.summary.monitored ?? 0})</button>
         <button disabled={!installationId || busy || status?.isRunning} onClick={() => { if (window.confirm(`Sync global consultará todos los repositorios autorizados (${installations.find(item => item.id === installationId)?.repositoryCount ?? 0}). ¿Continuar?`)) void startSync('full') }}>Sync global</button>
         <button disabled={!installationId || busy || status?.isRunning || !status?.staleRepositoryCount} onClick={() => void startSync('retry-stale')}>Reintentar stale ({status?.staleRepositoryCount ?? 0})</button>
@@ -192,8 +204,8 @@ export function GitHubPage() {
         <button disabled={!installationId || busy || status?.isRunning} className="danger-link" onClick={() => { if (window.confirm('Eliminar la conexión local, la credencial de Windows Credential Manager y la caché local de esta instalación?')) void removeConnection() }}>Eliminar conexión</button>
       </div>
       {status && <div className="gh-status-strip"><span>Último resultado global: <b>{status.latestGlobalSyncState ?? 'Sin sincronización'}</b></span><span>Éxito global: <b>{status.lastGlobalSyncSuccessAtUtc ? new Date(status.lastGlobalSyncSuccessAtUtc).toLocaleString() : '—'}</b></span><span>Stale: <b>{status.staleRepositoryCount}</b></span>{status.isRunning && <b role="status">Sincronización activa</b>}</div>}
-      {syncJob && ['Queued', 'Running'].includes(syncJob.job.state) && <section className="gh-sync-progress" aria-live="polite"><strong>Sincronización {syncJob.job.state === 'Queued' ? 'en cola' : 'en proceso'} · {syncJob.job.mode}</strong><span>Solicitada {new Date(syncJob.job.requestedAtUtc).toLocaleTimeString()}</span>{syncJob.progress && <><span>{syncJob.progress.repositoriesSucceeded}/{syncJob.progress.repositoriesDiscovered} correctos · {syncJob.progress.repositoriesFailed} fallidos</span><span>{syncJob.progress.httpRequestCount} solicitudes HTTP · {syncJob.progress.durationMilliseconds ?? '—'} ms</span></>}<button onClick={() => void githubApi.cancelSyncJob(syncJob.job.jobId).then(() => setNotice('Cancelación solicitada; los repositorios completados se conservan.')).catch(reason => setError(message(reason)))}>Cancelar</button></section>}
-      {syncJob && !['Queued', 'Running'].includes(syncJob.job.state) && <p className="gh-sync-result" role="status">Última ejecución: {syncJob.job.state}{syncJob.job.message ? ` · ${syncJob.job.message}` : ''}</p>}
+      {syncJob && activeJobStates.includes(syncJob.job.state) && <section className="gh-sync-progress" aria-live="polite"><strong>Sincronización {syncJob.job.state === 'Queued' ? 'en cola' : syncJob.job.state === 'CancelRequested' ? 'cancelando' : 'en proceso'} · {syncJob.job.mode}</strong><span>Solicitada {new Date(syncJob.job.requestedAtUtc).toLocaleTimeString()}</span>{syncJob.progress && <><span>{syncJob.progress.repositoriesSucceeded}/{syncJob.progress.repositoriesDiscovered} correctos · {syncJob.progress.repositoriesFailed} fallidos · {syncJob.progress.repositoriesPending} pendientes · {syncJob.progress.repositoriesInProgress} en proceso</span><span>{syncJob.progress.httpRequestCount} solicitudes HTTP · {syncJob.progress.durationMilliseconds ?? '—'} ms</span>{syncJob.progress.currentOperation && <span>Operación actual: {syncJob.progress.currentOperation}{syncJob.progress.currentRepositoryId ? ` · repositorio ${syncJob.progress.currentRepositoryId}` : ''}</span>}{syncJob.progress.rateLimitResetAtUtc && <span>Rate limit hasta {new Date(syncJob.progress.rateLimitResetAtUtc).toLocaleTimeString()}</span>}</>}<button disabled={syncJob.job.state === 'CancelRequested'} onClick={() => void githubApi.cancelSyncJob(syncJob.job.jobId).then(() => { setNotice('Cancelación solicitada; los repositorios completados se conservan.'); void githubApi.syncJob(syncJob.job.jobId).then(setSyncJob) }).catch(reason => setError(message(reason)))}>Cancelar</button></section>}
+      {syncJob && !activeJobStates.includes(syncJob.job.state) && <p className="gh-sync-result" role="status">Última ejecución: {syncJob.job.state}{syncJob.job.message ? ` · ${syncJob.job.message}` : ''}{['Interrupted', 'Failed', 'Cancelled', 'PartialSuccess'].includes(syncJob.job.state) && <button disabled={busy} onClick={() => void retryPreviousSync()}>Repetir alcance guardado</button>}</p>}
       <details className="gh-add-connection"><summary>Agregar GitHub App</summary><form className="gh-form" onSubmit={event => void saveConnection(event)}><label>Nombre<input required maxLength={160} value={name} onChange={event => setName(event.target.value)} /></label><div className="gh-numbers"><label>App ID<input required type="number" min="1" value={appId} onChange={event => setAppId(event.target.value)} /></label><label>Installation ID<input required type="number" min="1" value={remoteInstallationId} onChange={event => setRemoteInstallationId(event.target.value)} /></label></div><label>Clave privada PEM<textarea required rows={4} autoComplete="off" value={privateKeyPem} onChange={event => setPrivateKeyPem(event.target.value)} /></label><small>Se envía a la API local para guardarse en Windows Credential Manager. No se devuelve ni se persiste en SQLite.</small><button disabled={busy}>Guardar conexión</button></form></details>
     </section>
 

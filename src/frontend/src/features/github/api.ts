@@ -7,13 +7,13 @@ export type Project = { id: string; name: string }
 export type ProjectLocalRepository = { id: string; path: string; isLinked: boolean; componentName: string | null }
 export type LocalRepository = { id: string; path: string; remoteUrl: string | null; projectName: string | null }
 export type JiraAssociation = { id: number; jiraIssueId: string; jiraKey: string; state: 'Suggested' | 'Confirmed' | 'Dismissed'; evidence: string; jiraIssue?: { summary: string } }
-export type SyncRun = { id: string; installationId: string; correlationId: string; mode: string; targetRepositoryIds: number[]; startedAtUtc: string; completedAtUtc: string | null; durationMilliseconds: number | null; state: string; repositoriesDiscovered: number; repositoriesSucceeded: number; repositoriesFailed: number; itemsProcessed: number; httpRequestCount: number; safeMessage: string | null }
+export type SyncRun = { id: string; installationId: string; correlationId: string; mode: string; targetRepositoryIds: number[]; startedAtUtc: string; completedAtUtc: string | null; durationMilliseconds: number | null; state: string; repositoriesDiscovered: number; repositoriesPending: number; repositoriesInProgress: number; repositoriesSucceeded: number; repositoriesFailed: number; repositoriesSkipped: number; repositoriesCancelled: number; lastProgressAtUtc: string | null; rateLimitResetAtUtc: string | null; currentRepositoryId: number | null; currentOperation: string | null; itemsProcessed: number; httpRequestCount: number; safeMessage: string | null }
 export type SyncOperation = { id: number; gitHubRepositoryId: number | null; repositoryName: string | null; operation: string; httpMethod: string; requestCount: number; retryCount: number; durationMilliseconds: number; result: string; httpStatusCode: number | null; errorCategory: string | null; safeMessage: string | null; gitHubRequestId: string | null; rateLimitLimit: number | null; rateLimitRemaining: number | null; rateLimitResetAtUtc: string | null; rateLimitUsed: number | null; rateLimitResource: string | null; retryAfterSeconds: number | null }
 export type SyncOperationPage = { items: SyncOperation[]; page: number; pageSize: number; totalCount: number }
 export type SyncSummary = { installationId: string; runs: number; partialRuns: number; failedRuns: number; repositoriesFailed: number; httpRequests: number; errorsByCategory: Record<string, number> }
 export type SyncStatus = { installationId: string; connectionState: string; lastConnectionCheckAtUtc: string | null; latestGlobalSyncState: string | null; lastGlobalSyncAttemptAtUtc: string | null; lastGlobalSyncSuccessAtUtc: string | null; latestSelectiveRecoveryState: string | null; lastSelectiveRecoveryAtUtc: string | null; staleRepositoryCount: number; isRunning: boolean; rateLimitResetAtUtc: string | null }
 export type RecoveryResult = { installationId: string; runId: string; state: string; repositoriesRequested: number; repositoriesSucceeded: number; repositoriesFailed: number; itemsProcessed: number; hasStaleRepositories: boolean; completedAtUtc: string; message: string | null }
-export type SyncJob = { jobId: string; installationId: string; runId: string | null; mode: string; state: string; requestedAtUtc: string; startedAtUtc: string | null; completedAtUtc: string | null; result: RecoveryResult | null; message: string | null }
+export type SyncJob = { jobId: string; installationId: string; runId: string | null; mode: string; state: string; requestedAtUtc: string; startedAtUtc: string | null; completedAtUtc: string | null; result: RecoveryResult | null; message: string | null; repositoriesDiscovered: number; repositoriesPending: number; repositoriesInProgress: number; repositoriesSucceeded: number; repositoriesFailed: number; repositoriesSkipped: number; repositoriesCancelled: number; httpRequestCount: number; itemsProcessed: number; lastProgressAtUtc: string | null; rateLimitResetAtUtc: string | null; currentRepositoryId: number | null; currentOperation: string | null; failureKind: string | null }
 export type SyncJobStatus = { job: SyncJob; progress: SyncRun | null }
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
@@ -23,21 +23,25 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   return response.json() as Promise<T>
 }
 
+const idempotencyHeaders = () => ({ 'Idempotency-Key': crypto.randomUUID() })
+
 export const githubApi = {
   installations: () => request<Installation[]>('/api/github/installations'),
   save: (body: { name: string; appId: number; installationId: number; privateKeyPem: string }) => request<Installation>('/api/github/installations', { method: 'POST', body: JSON.stringify(body) }),
   remove: (id: string) => request<void>(`/api/github/installations/${id}`, { method: 'DELETE' }),
   test: (id: string) => request<Installation>(`/api/github/installations/${id}/test`, { method: 'POST' }),
   sync: (id: string) => request<{ repositories: number; items: number; isStale: boolean; message: string | null }>(`/api/github/installations/${id}/sync`, { method: 'POST' }),
-  startSync: (id: string, mode: string, repositoryIds?: number[]) => request<SyncJob>(`/api/github/installations/${id}/sync-jobs/${mode}`, { method: 'POST', body: JSON.stringify({ gitHubRepositoryIds: repositoryIds ?? [] }) }),
-  startProjectSync: (id: string, projectId: string) => request<SyncJob>(`/api/github/installations/${id}/projects/${projectId}/sync-jobs`, { method: 'POST' }),
+  startSync: (id: string, mode: string, repositoryIds?: number[]) => request<SyncJob>(`/api/github/installations/${id}/sync-jobs/${mode}`, { method: 'POST', headers: idempotencyHeaders(), body: JSON.stringify({ gitHubRepositoryIds: repositoryIds ?? [] }) }),
+  startProjectSync: (id: string, projectId: string) => request<SyncJob>(`/api/github/installations/${id}/projects/${projectId}/sync-jobs`, { method: 'POST', headers: idempotencyHeaders() }),
+  retrySyncJob: (jobId: string) => request<SyncJob>(`/api/github/sync-jobs/${jobId}/retry`, { method: 'POST', headers: idempotencyHeaders() }),
   syncJob: (jobId: string) => request<SyncJobStatus>(`/api/github/sync-jobs/${jobId}`),
   activeSyncJob: (id: string) => request<SyncJobStatus | undefined>(`/api/github/installations/${id}/sync-jobs/active`),
+  latestSyncJob: (id: string) => request<SyncJobStatus | undefined>(`/api/github/installations/${id}/sync-jobs/latest`),
   cancelSyncJob: (jobId: string) => request<void>(`/api/github/sync-jobs/${jobId}/cancel`, { method: 'POST' }),
-  discover: (id: string) => request<{ repositoriesAvailable: number; repositoriesUnavailable: number; state: string; message: string | null }>(`/api/github/installations/${id}/discover`, { method: 'POST' }),
-  syncMonitored: (id: string) => request<RecoveryResult>(`/api/github/installations/${id}/sync-monitored`, { method: 'POST' }),
-  syncSelected: (id: string, gitHubRepositoryIds: number[]) => request<RecoveryResult>(`/api/github/installations/${id}/sync-selected`, { method: 'POST', body: JSON.stringify({ gitHubRepositoryIds }) }),
-  syncProject: (id: string, projectId: string) => request<RecoveryResult>(`/api/github/installations/${id}/projects/${projectId}/sync`, { method: 'POST' }),
+  discover: (id: string) => request<{ installationId: string; runId: string; state: string; repositoriesAvailable: number; repositoriesUnavailable: number; completedAtUtc: string; message: string | null }>(`/api/github/installations/${id}/discover`, { method: 'POST', headers: idempotencyHeaders() }),
+  syncMonitored: (id: string) => request<RecoveryResult>(`/api/github/installations/${id}/sync-monitored`, { method: 'POST', headers: idempotencyHeaders() }),
+  syncSelected: (id: string, gitHubRepositoryIds: number[]) => request<RecoveryResult>(`/api/github/installations/${id}/sync-selected`, { method: 'POST', headers: idempotencyHeaders(), body: JSON.stringify({ gitHubRepositoryIds }) }),
+  syncProject: (id: string, projectId: string) => request<RecoveryResult>(`/api/github/installations/${id}/projects/${projectId}/sync`, { method: 'POST', headers: idempotencyHeaders() }),
   catalog: (id: string, filters: { search?: string; isPrivate?: boolean; isMonitored?: boolean; projectId?: string; isStale?: boolean; isArchived?: boolean; isAvailable?: boolean; page?: number; pageSize?: number }) => {
     const query = new URLSearchParams()
     Object.entries(filters).forEach(([key, value]) => { if (value !== undefined && value !== '') query.set(key, String(value)) })

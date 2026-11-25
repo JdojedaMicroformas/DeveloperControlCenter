@@ -84,3 +84,11 @@ Ninguna validación empleó SQLite Personal, realizó llamadas reales a GitHub n
 ## Seguridad
 
 La coordinación solo afecta llamadas GET y el POST existente para emitir token de instalación. El gate opera dentro del cliente compartido, conserva `AllowAutoRedirect=false` y validación `api.github.com`. Logs de worker contienen solo ID local de job y tipo de excepción; no registran token, cuerpo ni clave privada.
+
+## Addendum REL-02A.13.1 — 2026-11-24
+
+La continuación incorporó persistencia previa a aceptación mediante `GitHubSyncJob`, claves de idempotencia, exclusión única de jobs activos por instalación, progreso recuperable y reconciliación sin reejecución automática. También centralizó los contratos legados en el mismo pipeline de jobs. El detalle de estado y la evidencia nueva están en [REL-02A.13.1](REL-02A.13.1-github-sync-durability.md).
+
+El resultado permanece **PARCIAL**. En esta sesión pasó 1/1 la prueba focal de admisión HTTP, idempotencia y recuperación de un job encolado tras reiniciar un host aislado. La suite completa y la corrida enfocada de benchmark/cancelación no terminaron antes del timeout de VSTest. El benchmark end-to-end está agregado, pero sus mediciones no se consideran obtenidas. Las cifras del informe principal son evidencia histórica de A.13, solo del tramo remoto simulado y no cambian de alcance por las modificaciones posteriores.
+
+Se agregaron las migraciones 18 y 19 (total 19). No se aplicaron a una base persistente. React Doctor sigue pendiente por `ENOTFOUND registry.npmjs.org`. No se usó GitHub real ni SQLite Personal.

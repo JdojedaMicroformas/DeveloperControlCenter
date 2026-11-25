@@ -1,6 +1,10 @@
 export type Installation = { id: string; name: string; appId: number; installationId: number; accountLogin: string | null; state: string; lastError: string | null; lastTestedAtUtc: string | null; lastSuccessfulSyncAtUtc: string | null; rateLimitResetAtUtc: string | null; repositoryCount: number }
 export type Item = { kind: string; externalKey: string; title: string | null; state: string | null; sha: string | null; branch: string | null; url: string | null; updatedAtUtc: string | null; isStale: boolean }
 export type Repository = { gitHubId: number; ownerLogin: string; name: string; fullName: string; isPrivate: boolean; defaultBranch: string | null; syncedAtUtc: string; lastSuccessfulSyncAtUtc: string | null; isStale: boolean; localRepositoryIds: string[]; items: Item[] }
+export type CatalogRepository = { gitHubId: number; ownerLogin: string; name: string; fullName: string; isPrivate: boolean; isArchived: boolean; isAvailableInInstallation: boolean; isMonitored: boolean; defaultBranch: string | null; htmlUrl: string | null; remoteCreatedAtUtc: string | null; remoteUpdatedAtUtc: string | null; remotePushedAtUtc: string | null; lastDiscoveredAtUtc: string | null; lastSuccessfulSyncAtUtc: string | null; isStale: boolean; lastError: string | null; itemCount: number; localRepositoryIds: string[]; linkedProjectIds: string[]; linkedProjectNames: string[] }
+export type RepositoryCatalogPage = { items: CatalogRepository[]; page: number; pageSize: number; totalCount: number; summary: { available: number; monitored: number; linked: number; stale: number; archived: number; unavailable: number } }
+export type Project = { id: string; name: string }
+export type ProjectLocalRepository = { id: string; path: string; isLinked: boolean; componentName: string | null }
 export type LocalRepository = { id: string; path: string; remoteUrl: string | null; projectName: string | null }
 export type JiraAssociation = { id: number; jiraIssueId: string; jiraKey: string; state: 'Suggested' | 'Confirmed' | 'Dismissed'; evidence: string; jiraIssue?: { summary: string } }
 export type SyncRun = { id: string; installationId: string; correlationId: string; mode: string; targetRepositoryIds: number[]; startedAtUtc: string; completedAtUtc: string | null; durationMilliseconds: number | null; state: string; repositoriesDiscovered: number; repositoriesSucceeded: number; repositoriesFailed: number; itemsProcessed: number; httpRequestCount: number; safeMessage: string | null }
@@ -23,6 +27,19 @@ export const githubApi = {
   remove: (id: string) => request<void>(`/api/github/installations/${id}`, { method: 'DELETE' }),
   test: (id: string) => request<Installation>(`/api/github/installations/${id}/test`, { method: 'POST' }),
   sync: (id: string) => request<{ repositories: number; items: number; isStale: boolean; message: string | null }>(`/api/github/installations/${id}/sync`, { method: 'POST' }),
+  discover: (id: string) => request<{ repositoriesAvailable: number; repositoriesUnavailable: number; state: string; message: string | null }>(`/api/github/installations/${id}/discover`, { method: 'POST' }),
+  syncMonitored: (id: string) => request<RecoveryResult>(`/api/github/installations/${id}/sync-monitored`, { method: 'POST' }),
+  syncSelected: (id: string, gitHubRepositoryIds: number[]) => request<RecoveryResult>(`/api/github/installations/${id}/sync-selected`, { method: 'POST', body: JSON.stringify({ gitHubRepositoryIds }) }),
+  syncProject: (id: string, projectId: string) => request<RecoveryResult>(`/api/github/installations/${id}/projects/${projectId}/sync`, { method: 'POST' }),
+  catalog: (id: string, filters: { search?: string; isPrivate?: boolean; isMonitored?: boolean; projectId?: string; isStale?: boolean; isArchived?: boolean; isAvailable?: boolean; page?: number; pageSize?: number }) => {
+    const query = new URLSearchParams()
+    Object.entries(filters).forEach(([key, value]) => { if (value !== undefined && value !== '') query.set(key, String(value)) })
+    return request<RepositoryCatalogPage>(`/api/github/installations/${id}/repository-catalog?${query}`)
+  },
+  setMonitoring: (installationId: string, ids: number[], isMonitored: boolean) => request<void>(`/api/github/installations/${installationId}/repositories/monitoring`, { method: 'PUT', body: JSON.stringify({ gitHubRepositoryIds: ids, isMonitored }) }),
+  projects: () => request<Project[]>('/api/projects'),
+  projectRepositories: (projectId: string, githubId: number) => request<ProjectLocalRepository[]>(`/api/github/projects/${projectId}/repositories/${githubId}/local-repositories`),
+  linkForInstallation: (installationId: string, githubId: number, localId: string, remove = false) => request<void>(`/api/github/installations/${installationId}/repositories/${githubId}/local-links/${localId}?remove=${remove}`, { method: 'PUT' }),
   syncStatus: (id: string) => request<SyncStatus>(`/api/github/installations/${id}/sync-status`),
   retryRepository: (installationId: string, repositoryId: number) => request<RecoveryResult>(`/api/github/installations/${installationId}/repositories/${repositoryId}/retry`, { method: 'POST' }),
   retryRepositories: (installationId: string, repositoryIds: number[]) => request<RecoveryResult>(`/api/github/installations/${installationId}/repositories/retry`, { method: 'POST', body: JSON.stringify({ gitHubRepositoryIds: repositoryIds }) }),
@@ -30,7 +47,7 @@ export const githubApi = {
   syncRuns: (id: string, page = 1) => request<SyncRun[]>(`/api/github/installations/${id}/sync-runs?page=${page}&pageSize=20`),
   syncSummary: (id: string) => request<SyncSummary>(`/api/github/installations/${id}/sync-diagnostics/summary`),
   syncOperations: (runId: string, page = 1, category = '') => request<SyncOperationPage>(`/api/github/sync-runs/${runId}/operations?page=${page}&pageSize=50${category ? `&category=${encodeURIComponent(category)}` : ''}`),
-  repositories: (filters: { search?: string; localRepositoryId?: string; installationId?: string }) => { const query = new URLSearchParams(); Object.entries(filters).forEach(([k, v]) => { if (v) query.set(k, v) }); return request<Repository[]>(`/api/github/repositories?${query}`) },
+  repositories: (filters: { search?: string; localRepositoryId?: string; installationId?: string; githubRepositoryId?: string }) => { const query = new URLSearchParams(); Object.entries(filters).forEach(([k, v]) => { if (v) query.set(k, v) }); return request<Repository[]>(`/api/github/repositories?${query}`) },
   locals: () => request<LocalRepository[]>('/api/repositories'),
   link: (githubId: number, localId: string, remove = false) => request<void>(`/api/github/repositories/${githubId}/local-links/${localId}?remove=${remove}`, { method: 'PUT' }),
   jiraLinks: (githubId: number) => request<JiraAssociation[]>(`/api/github/repositories/${githubId}/jira-associations`),

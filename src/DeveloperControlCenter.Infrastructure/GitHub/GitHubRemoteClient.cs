@@ -46,7 +46,8 @@ internal sealed class GitHubRemoteClient(HttpClient http, long appId, long insta
             var owner = item.GetProperty("owner").GetProperty("login").GetString() ?? string.Empty;
             return new RemoteGitHubRepository(item.GetProperty("id").GetInt64(), owner, item.GetProperty("name").GetString() ?? string.Empty,
                 item.GetProperty("full_name").GetString() ?? $"{owner}/{item.GetProperty("name").GetString()}", item.GetProperty("private").GetBoolean(),
-                GetString(item, "default_branch"), GetDate(item, "updated_at"));
+                GetString(item, "default_branch"), GetDate(item, "updated_at"), GetBoolean(item, "archived"), GetString(item, "html_url"),
+                GetDate(item, "created_at"), GetDate(item, "pushed_at"));
         }).ToArray();
     }
 
@@ -284,6 +285,7 @@ internal sealed class GitHubRemoteClient(HttpClient http, long appId, long insta
     private static string? LimitHeader(string? value, int max) => string.IsNullOrWhiteSpace(value) ? null : value.Length <= max ? value : value[..max];
 
     private static string? GetString(JsonElement parent, string property) => parent.ValueKind == JsonValueKind.Object && parent.TryGetProperty(property, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+    private static bool GetBoolean(JsonElement parent, string property) => parent.ValueKind == JsonValueKind.Object && parent.TryGetProperty(property, out var value) && value.ValueKind == JsonValueKind.True;
     private static string? GetIdentifier(JsonElement parent, string property) => parent.ValueKind == JsonValueKind.Object && parent.TryGetProperty(property, out var value) ? value.ValueKind switch { JsonValueKind.String => value.GetString(), JsonValueKind.Number => value.GetRawText(), _ => null } : null;
     private static string? GetString(JsonElement value) => value.ValueKind == JsonValueKind.String ? value.GetString() : null;
     private static DateTimeOffset? GetDate(JsonElement parent, string property) => DateTimeOffset.TryParse(GetString(parent, property), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var date) ? date : null;

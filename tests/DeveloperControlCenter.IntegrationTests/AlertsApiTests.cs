@@ -432,7 +432,7 @@ public sealed class AlertsApiTests
                 var project = new Project { Name = "Synthetic alert project" };
                 var localRepository = new Repository { Project = project, Path = Path.Combine(root, "repo") };
                 var connected = new GitHubInstallation { Name = "Synthetic connected", AppId = 1, InstallationId = 1, State = GitHubConnectionState.Connected, LastSuccessfulSyncAtUtc = now };
-                var ghRepo = new GitHubRepository { GitHubId = 987654, Installation = connected, OwnerLogin = "synthetic", Name = "repo", FullName = "synthetic/repo", IsPrivate = true, SyncedAtUtc = now };
+                var ghRepo = new GitHubRepository { GitHubId = 987654, Installation = connected, OwnerLogin = "synthetic", Name = "repo", FullName = "synthetic/repo", IsPrivate = true, IsMonitored = true, LastSuccessfulSyncAtUtc = now, SyncedAtUtc = now };
                 ghRepo.LocalLinks.Add(new RepositoryGitHubLink { Repository = localRepository, IsManuallyConfirmed = true, LinkedAtUtc = now });
                 ghRepo.Items.Add(new GitHubItem { Id = 99001, Kind = GitHubItemKind.PullRequest, ExternalKey = "#41", Title = "Old open PR", State = "open", RemoteUpdatedAtUtc = now.AddDays(-8), SyncedAtUtc = now });
                 ghRepo.Items.Add(new GitHubItem { Id = 99002, Kind = GitHubItemKind.CheckRun, ExternalKey = "check-41", Title = "build", State = "failure", Sha = new string('b', 40), RemoteUpdatedAtUtc = now.AddMinutes(-2), SyncedAtUtc = now });

@@ -73,6 +73,7 @@ public sealed class DatabaseMigrationHostedService(
             run.DurationMilliseconds = Math.Max(0, (long)(now - run.StartedAtUtc).TotalMilliseconds);
             run.SafeMessage = "La aplicación se cerró antes de completar esta sincronización; revisa qué repositorios siguen stale.";
 
+            if (run.Mode == GitHubSyncRunMode.Discovery) continue;
             var repositories = database.GitHubRepositories.Where(repository => repository.InstallationId == run.InstallationId);
             if (run.Mode != GitHubSyncRunMode.Full && run.TargetRepositoryIdsJson is not null)
             {

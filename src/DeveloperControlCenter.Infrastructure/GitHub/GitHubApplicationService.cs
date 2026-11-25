@@ -61,7 +61,7 @@ public sealed class GitHubApplicationService(ControlCenterDbContext database, IG
             var repos = await (await ClientAsync(installation, cancellationToken)).GetInstallationRepositoriesAsync(cancellationToken);
             installation.AccountLogin = repos.FirstOrDefault()?.Owner;
             installation.State = GitHubConnectionState.Connected; installation.LastError = null; installation.LastTestedAtUtc = timeProvider.GetUtcNow();
-            await UpsertRepositoriesAsync(installation, repos, cancellationToken); await database.SaveChangesAsync(cancellationToken);
+            await database.SaveChangesAsync(cancellationToken);
         }
         catch (GitHubRemoteException ex) { installation.State = ex.State; installation.LastError = ex.PublicMessage; installation.LastTestedAtUtc = timeProvider.GetUtcNow(); installation.RateLimitResetAtUtc = ex.ResetAtUtc; await database.SaveChangesAsync(cancellationToken); throw; }
         return View(installation);
@@ -82,7 +82,7 @@ public sealed class GitHubApplicationService(ControlCenterDbContext database, IG
             throw new ArgumentException("Selecciona entre 1 y 300 identificadores de repositorio válidos.");
         var ids = githubRepositoryIds.Distinct().Order().ToArray();
         var installation = await GetInstallationAsync(installationId, cancellationToken);
-        var ownedCount = await database.GitHubRepositories.CountAsync(repository => repository.InstallationId == installationId && ids.Contains(repository.GitHubId), cancellationToken);
+        var ownedCount = await database.GitHubRepositories.CountAsync(repository => repository.InstallationId == installationId && repository.IsAvailableInInstallation && ids.Contains(repository.GitHubId), cancellationToken);
         if (ownedCount != ids.Length) throw new KeyNotFoundException();
         return await SynchronizeCoreAsync(installation, GitHubSyncRunMode.SelectedRepositories, ids, cancellationToken);
     }
@@ -91,11 +91,80 @@ public sealed class GitHubApplicationService(ControlCenterDbContext database, IG
     {
         var installation = await GetInstallationAsync(installationId, cancellationToken);
         var staleQuery = database.GitHubRepositories.AsNoTracking()
-            .Where(repository => repository.InstallationId == installationId && (repository.LastError != null || repository.Items.Any(item => item.IsStale)))
+            .Where(repository => repository.InstallationId == installationId && repository.IsAvailableInInstallation && (repository.LastError != null || repository.Items.Any(item => item.IsStale)))
             .OrderBy(repository => repository.GitHubId);
         if (await staleQuery.CountAsync(cancellationToken) > 300) throw new ArgumentException("Hay más de 300 repositorios stale; usa una selección explícita de hasta 300.");
         var ids = await staleQuery.Select(repository => repository.GitHubId).ToArrayAsync(cancellationToken);
         return await SynchronizeCoreAsync(installation, GitHubSyncRunMode.StaleRepositories, ids, cancellationToken);
+    }
+
+    public async Task<GitHubDiscoveryResult> DiscoverRepositoriesAsync(Guid installationId, CancellationToken cancellationToken)
+    {
+        var result = await SynchronizeCoreAsync(installationId, GitHubSyncRunMode.Discovery, null, cancellationToken);
+        var available = await database.GitHubRepositories.CountAsync(repository => repository.InstallationId == installationId && repository.IsAvailableInInstallation, cancellationToken);
+        var unavailable = await database.GitHubRepositories.CountAsync(repository => repository.InstallationId == installationId && !repository.IsAvailableInInstallation, cancellationToken);
+        return new(result.InstallationId, result.RunId, result.State, available, unavailable, result.CompletedAtUtc, result.Message);
+    }
+
+    public async Task<GitHubRecoveryResult> SynchronizeMonitoredAsync(Guid installationId, CancellationToken cancellationToken)
+    {
+        var installation = await GetInstallationAsync(installationId, cancellationToken);
+        var ids = await database.GitHubRepositories.AsNoTracking().Where(repository => repository.InstallationId == installationId && repository.IsMonitored && repository.IsAvailableInInstallation)
+            .OrderBy(repository => repository.GitHubId).Select(repository => repository.GitHubId).Take(301).ToArrayAsync(cancellationToken);
+        if (ids.Length > 300) throw new ArgumentException("Hay más de 300 repositorios monitoreados; reduce el alcance o usa una selección explícita.");
+        return await SynchronizeCoreAsync(installation, GitHubSyncRunMode.Monitored, ids, cancellationToken);
+    }
+
+    public async Task<GitHubRecoveryResult> SynchronizeProjectAsync(Guid installationId, Guid projectId, CancellationToken cancellationToken)
+    {
+        var installation = await GetInstallationAsync(installationId, cancellationToken);
+        if (!await database.Projects.AnyAsync(project => project.Id == projectId, cancellationToken)) throw new KeyNotFoundException("No existe el proyecto.");
+        var linkedIds = database.RepositoryGitHubLinks.AsNoTracking().Where(link => link.Repository!.ProjectId == projectId ||
+                database.ProjectComponentRepositories.Any(componentRepository => componentRepository.RepositoryId == link.RepositoryId && componentRepository.Component!.ProjectId == projectId))
+            .Select(link => link.GitHubRepositoryId).Distinct();
+        var ids = await database.GitHubRepositories.AsNoTracking().Where(repository => repository.InstallationId == installationId && repository.IsAvailableInInstallation && linkedIds.Contains(repository.GitHubId))
+            .OrderBy(repository => repository.GitHubId).Take(301).Select(repository => repository.GitHubId).ToArrayAsync(cancellationToken);
+        if (ids.Length > 300) throw new ArgumentException("El proyecto tiene más de 300 repositorios disponibles vinculados; usa una selección explícita.");
+        return await SynchronizeCoreAsync(installation, GitHubSyncRunMode.Project, ids, cancellationToken, projectId);
+    }
+
+    public async Task<GitHubRecoveryResult> SynchronizeSelectedAsync(Guid installationId, IReadOnlyList<long> githubRepositoryIds, CancellationToken cancellationToken)
+    {
+        if (githubRepositoryIds is null || githubRepositoryIds.Count > 300 || githubRepositoryIds.Any(id => id <= 0))
+            throw new ArgumentException("La selección admite hasta 300 identificadores de repositorio válidos.");
+        var ids = githubRepositoryIds.Distinct().Order().ToArray();
+        var installation = await GetInstallationAsync(installationId, cancellationToken);
+        var ownedCount = await database.GitHubRepositories.CountAsync(repository => repository.InstallationId == installationId && repository.IsAvailableInInstallation && ids.Contains(repository.GitHubId), cancellationToken);
+        if (ownedCount != ids.Length) throw new KeyNotFoundException();
+        return await SynchronizeCoreAsync(installation, GitHubSyncRunMode.SelectedRepositories, ids, cancellationToken);
+    }
+
+    public async Task SetRepositoryMonitoringAsync(Guid installationId, IReadOnlyList<long> githubRepositoryIds, bool isMonitored, CancellationToken cancellationToken)
+    {
+        if (githubRepositoryIds is null || githubRepositoryIds.Count > 300 || githubRepositoryIds.Any(id => id <= 0))
+            throw new ArgumentException("La selección admite hasta 300 identificadores de repositorio válidos.");
+        var ids = githubRepositoryIds.Distinct().ToArray();
+        if (!await database.GitHubInstallations.AnyAsync(installation => installation.Id == installationId, cancellationToken)) throw new KeyNotFoundException();
+        var repositories = await database.GitHubRepositories.Where(repository => repository.InstallationId == installationId && repository.IsAvailableInInstallation && ids.Contains(repository.GitHubId)).ToListAsync(cancellationToken);
+        if (repositories.Count != ids.Length) throw new KeyNotFoundException();
+        foreach (var repository in repositories) repository.IsMonitored = isMonitored;
+        await database.SaveChangesAsync(cancellationToken);
+    }
+
+    public async Task<IReadOnlyList<GitHubProjectLocalRepository>> GetProjectRepositoriesAsync(Guid projectId, long githubRepositoryId, CancellationToken cancellationToken)
+    {
+        if (!await database.Projects.AnyAsync(project => project.Id == projectId, cancellationToken)) throw new KeyNotFoundException("No existe el proyecto.");
+        if (!await database.GitHubRepositories.AnyAsync(repository => repository.GitHubId == githubRepositoryId, cancellationToken)) throw new KeyNotFoundException("No existe el repositorio GitHub.");
+        var rows = await database.Repositories.AsNoTracking().Where(repository => repository.ProjectId == projectId ||
+                database.ProjectComponentRepositories.Any(componentRepository => componentRepository.RepositoryId == repository.Id && componentRepository.Component!.ProjectId == projectId))
+            .OrderBy(repository => repository.Path).Select(repository => new
+            {
+                repository.Id, repository.Path,
+                IsLinked = database.RepositoryGitHubLinks.Any(link => link.RepositoryId == repository.Id && link.GitHubRepositoryId == githubRepositoryId),
+                ComponentName = database.ProjectComponentRepositories.Where(link => link.RepositoryId == repository.Id && link.Component!.ProjectId == projectId)
+                    .Select(link => link.Component!.Name).FirstOrDefault()
+            }).ToListAsync(cancellationToken);
+        return rows.Select(row => new GitHubProjectLocalRepository(row.Id, row.Path, row.IsLinked, row.ComponentName)).ToArray();
     }
 
     public async Task<GitHubSyncStatusView?> GetSyncStatusAsync(Guid installationId, CancellationToken cancellationToken)
@@ -104,23 +173,80 @@ public sealed class GitHubApplicationService(ControlCenterDbContext database, IG
         if (installation is null) return null;
         var runs = database.GitHubSyncRuns.AsNoTracking().Where(run => run.InstallationId == installationId);
         var lastGlobal = await runs.Where(run => run.Mode == GitHubSyncRunMode.Full).OrderByDescending(run => run.StartedAtUtc).FirstOrDefaultAsync(cancellationToken);
-        var lastRecovery = await runs.Where(run => run.Mode != GitHubSyncRunMode.Full && run.State != GitHubSyncRunState.Running).OrderByDescending(run => run.StartedAtUtc).FirstOrDefaultAsync(cancellationToken);
+        var lastRecovery = await runs.Where(run => (run.Mode == GitHubSyncRunMode.SelectedRepositories || run.Mode == GitHubSyncRunMode.StaleRepositories) && run.State != GitHubSyncRunState.Running).OrderByDescending(run => run.StartedAtUtc).FirstOrDefaultAsync(cancellationToken);
         var isRunning = await runs.AnyAsync(run => run.State == GitHubSyncRunState.Running, cancellationToken);
-        var staleCount = await database.GitHubRepositories.CountAsync(repository => repository.InstallationId == installationId && (repository.LastError != null || repository.Items.Any(item => item.IsStale)), cancellationToken);
+        var staleCount = await database.GitHubRepositories.CountAsync(repository => repository.InstallationId == installationId && repository.IsAvailableInInstallation && (repository.LastError != null || repository.Items.Any(item => item.IsStale)), cancellationToken);
         return new GitHubSyncStatusView(installationId, installation.State.ToString(), installation.LastTestedAtUtc, lastGlobal?.State.ToString(), lastGlobal?.StartedAtUtc, installation.LastSuccessfulSyncAtUtc, lastRecovery?.State.ToString(), lastRecovery?.CompletedAtUtc, staleCount, isRunning, installation.RateLimitResetAtUtc);
+    }
+
+    public async Task<GitHubRepositoryCatalogPage?> GetRepositoryCatalogAsync(GitHubRepositoryCatalogFilter filter, CancellationToken cancellationToken)
+    {
+        if (!await database.GitHubInstallations.AnyAsync(installation => installation.Id == filter.InstallationId, cancellationToken)) return null;
+        var page = Math.Max(1, filter.Page); var pageSize = Math.Clamp(filter.PageSize, 1, 100);
+        var installationRows = database.GitHubRepositories.AsNoTracking().Where(repository => repository.InstallationId == filter.InstallationId);
+        var summary = new GitHubRepositoryCatalogSummary(
+            await installationRows.CountAsync(repository => repository.IsAvailableInInstallation, cancellationToken),
+            await installationRows.CountAsync(repository => repository.IsMonitored, cancellationToken),
+            await installationRows.CountAsync(repository => repository.LocalLinks.Any(), cancellationToken),
+            await installationRows.CountAsync(repository => repository.IsAvailableInInstallation && (repository.LastError != null || repository.Items.Any(item => item.IsStale)), cancellationToken),
+            await installationRows.CountAsync(repository => repository.IsArchived, cancellationToken),
+            await installationRows.CountAsync(repository => !repository.IsAvailableInInstallation, cancellationToken));
+
+        var query = installationRows;
+        if (!string.IsNullOrWhiteSpace(filter.Search)) query = query.Where(repository => repository.FullName.Contains(filter.Search));
+        if (filter.IsPrivate is bool isPrivate) query = query.Where(repository => repository.IsPrivate == isPrivate);
+        if (filter.IsMonitored is bool isMonitored) query = query.Where(repository => repository.IsMonitored == isMonitored);
+        if (filter.IsArchived is bool isArchived) query = query.Where(repository => repository.IsArchived == isArchived);
+        if (filter.IsAvailable is bool isAvailable) query = query.Where(repository => repository.IsAvailableInInstallation == isAvailable);
+        if (filter.IsStale is bool isStale) query = query.Where(repository => repository.IsAvailableInInstallation && (repository.LastError != null || repository.Items.Any(item => item.IsStale)) == isStale);
+        if (filter.ProjectId is Guid projectId)
+            query = query.Where(repository => repository.LocalLinks.Any(link => link.Repository!.ProjectId == projectId ||
+                database.ProjectComponentRepositories.Any(componentRepository => componentRepository.RepositoryId == link.RepositoryId && componentRepository.Component!.ProjectId == projectId)));
+        var totalCount = await query.CountAsync(cancellationToken);
+        var repositories = await query.OrderBy(repository => repository.FullName).ThenBy(repository => repository.GitHubId)
+            .Skip((page - 1) * pageSize).Take(pageSize).Include(repository => repository.LocalLinks).ToListAsync(cancellationToken);
+        var githubIds = repositories.Select(repository => repository.GitHubId).ToArray();
+        var links = await database.RepositoryGitHubLinks.AsNoTracking().Where(link => githubIds.Contains(link.GitHubRepositoryId))
+            .Select(link => new { link.GitHubRepositoryId, link.RepositoryId }).ToListAsync(cancellationToken);
+        var localRepositoryIds = links.Select(link => link.RepositoryId).Distinct().ToArray();
+        var directProjects = await database.Repositories.AsNoTracking().Where(repository => localRepositoryIds.Contains(repository.Id) && repository.ProjectId != null)
+            .Select(repository => new { repository.Id, ProjectId = repository.ProjectId!.Value, ProjectName = repository.Project!.Name }).ToListAsync(cancellationToken);
+        var componentProjects = await database.ProjectComponentRepositories.AsNoTracking().Where(link => localRepositoryIds.Contains(link.RepositoryId))
+            .Select(link => new { link.RepositoryId, ProjectId = link.Component!.ProjectId, ProjectName = link.Component.Project!.Name }).ToListAsync(cancellationToken);
+        var projectsByLocalRepository = directProjects.Select(item => (RepositoryId: item.Id, ProjectId: item.ProjectId, ProjectName: item.ProjectName))
+            .Concat(componentProjects.Select(item => (RepositoryId: item.RepositoryId, ProjectId: item.ProjectId, ProjectName: item.ProjectName)))
+            .GroupBy(item => item.RepositoryId).ToDictionary(group => group.Key, group => group.Select(item => (ProjectId: item.ProjectId, ProjectName: item.ProjectName)).Distinct().ToArray());
+        var projectIdsByGitHubId = links.GroupBy(link => link.GitHubRepositoryId).ToDictionary(group => group.Key,
+            group => group.SelectMany(link => projectsByLocalRepository.GetValueOrDefault(link.RepositoryId) ?? []).GroupBy(item => item.ProjectId)
+                .Select(project => (ProjectId: project.Key, ProjectName: project.First().ProjectName)).OrderBy(project => project.ProjectName).ToArray());
+        var itemCounts = githubIds.Length == 0 ? new Dictionary<long, int>() : await database.GitHubItems.AsNoTracking().Where(item => githubIds.Contains(item.GitHubRepositoryId))
+            .GroupBy(item => item.GitHubRepositoryId).Select(group => new { GitHubRepositoryId = group.Key, Count = group.Count() }).ToDictionaryAsync(item => item.GitHubRepositoryId, item => item.Count, cancellationToken);
+        var staleIds = githubIds.Length == 0 ? [] : await database.GitHubItems.AsNoTracking().Where(item => githubIds.Contains(item.GitHubRepositoryId) && item.IsStale)
+            .Select(item => item.GitHubRepositoryId).Distinct().ToArrayAsync(cancellationToken);
+        var items = repositories.Select(repository =>
+        {
+            var linkedProjects = projectIdsByGitHubId.GetValueOrDefault(repository.GitHubId) ?? [];
+            return new GitHubRepositoryCatalogItem(repository.GitHubId, repository.OwnerLogin, repository.Name, repository.FullName, repository.IsPrivate,
+                repository.IsArchived, repository.IsAvailableInInstallation, repository.IsMonitored, repository.DefaultBranch, repository.HtmlUrl,
+                repository.RemoteCreatedAtUtc, repository.RemoteUpdatedAtUtc, repository.RemotePushedAtUtc, repository.LastDiscoveredAtUtc,
+                repository.LastSuccessfulSyncAtUtc, repository.LastError is not null || staleIds.Contains(repository.GitHubId),
+                repository.LastError, itemCounts.GetValueOrDefault(repository.GitHubId), repository.LocalLinks.Select(link => link.RepositoryId).ToArray(),
+                linkedProjects.Select(project => project.ProjectId).ToArray(), linkedProjects.Select(project => project.ProjectName).ToArray());
+        }).ToArray();
+        return new(items, page, pageSize, totalCount, summary);
     }
 
     private async Task<GitHubRecoveryResult> SynchronizeCoreAsync(Guid installationId, GitHubSyncRunMode mode, IReadOnlyList<long>? targetIds, CancellationToken cancellationToken) =>
         await SynchronizeCoreAsync(await GetInstallationAsync(installationId, cancellationToken), mode, targetIds, cancellationToken);
 
-    private async Task<GitHubRecoveryResult> SynchronizeCoreAsync(GitHubInstallation installation, GitHubSyncRunMode mode, IReadOnlyList<long>? targetIds, CancellationToken cancellationToken)
+    private async Task<GitHubRecoveryResult> SynchronizeCoreAsync(GitHubInstallation installation, GitHubSyncRunMode mode, IReadOnlyList<long>? targetIds, CancellationToken cancellationToken, Guid? scopeProjectId = null)
     {
         var id = installation.Id;
         if (await database.GitHubSyncRuns.AnyAsync(run => run.InstallationId == id && run.State == GitHubSyncRunState.Running, cancellationToken)) throw new GitHubSyncConflictException();
         if (targetIds is { Count: > 0 } && installation.RateLimitResetAtUtc is { } resetAt && resetAt > timeProvider.GetUtcNow()) throw new GitHubRateLimitActiveException(resetAt);
 
         var startedAt = timeProvider.GetUtcNow(); var timer = Stopwatch.StartNew();
-        var run = new GitHubSyncRun { InstallationId = id, CorrelationId = Guid.NewGuid().ToString("N"), Mode = mode, TargetRepositoryIdsJson = targetIds is null ? null : System.Text.Json.JsonSerializer.Serialize(targetIds), StartedAtUtc = startedAt };
+        var run = new GitHubSyncRun { InstallationId = id, CorrelationId = Guid.NewGuid().ToString("N"), Mode = mode, TargetRepositoryIdsJson = targetIds is null ? null : System.Text.Json.JsonSerializer.Serialize(targetIds), ScopeProjectId = scopeProjectId, StartedAtUtc = startedAt };
         database.GitHubSyncRuns.Add(run);
         try { await database.SaveChangesAsync(cancellationToken); }
         catch (DbUpdateException)
@@ -149,7 +275,13 @@ public sealed class GitHubApplicationService(ControlCenterDbContext database, IG
         var itemCount = 0;
         if (mode != GitHubSyncRunMode.Full && targetIds is { Count: 0 })
         {
-            run.State = GitHubSyncRunState.Succeeded; run.SafeMessage = "No hay repositorios stale que recuperar.";
+            run.State = GitHubSyncRunState.Succeeded;
+            run.SafeMessage = mode switch
+            {
+                GitHubSyncRunMode.Monitored => "No hay repositorios monitoreados y disponibles para sincronizar.",
+                GitHubSyncRunMode.Project => "El proyecto no tiene repositorios disponibles vinculados.",
+                _ => "La selección está vacía; no se ejecutó una sincronización global."
+            };
             CompleteRun(run, timer); await database.SaveChangesAsync(cancellationToken);
             return new GitHubRecoveryResult(id, run.Id, run.State.ToString(), 0, 0, 0, 0, false, timeProvider.GetUtcNow(), run.SafeMessage);
         }
@@ -165,13 +297,16 @@ public sealed class GitHubApplicationService(ControlCenterDbContext database, IG
             catch (GitHubRemoteException ex)
             {
                 installation.State = ex.State; installation.LastError = ex.PublicMessage; installation.RateLimitResetAtUtc = ex.ResetAtUtc; installation.LastTestedAtUtc = timeProvider.GetUtcNow();
-                var affectedIds = mode == GitHubSyncRunMode.Full ? null : targetIds;
-                var repos = database.GitHubRepositories.Where(repository => repository.InstallationId == id);
-                if (affectedIds is not null) repos = repos.Where(repository => affectedIds.Contains(repository.GitHubId));
-                await repos.ExecuteUpdateAsync(update => update.SetProperty(repository => repository.LastError, ex.PublicMessage).SetProperty(repository => repository.LastErrorAtUtc, timeProvider.GetUtcNow()), cancellationToken);
-                var cachedItems = database.GitHubItems.Where(item => item.GitHubRepository!.InstallationId == id);
-                if (affectedIds is not null) cachedItems = cachedItems.Where(item => affectedIds.Contains(item.GitHubRepositoryId));
-                await cachedItems.ExecuteUpdateAsync(update => update.SetProperty(item => item.IsStale, true), cancellationToken);
+                if (mode != GitHubSyncRunMode.Discovery)
+                {
+                    var affectedIds = mode == GitHubSyncRunMode.Full ? null : targetIds;
+                    var repos = database.GitHubRepositories.Where(repository => repository.InstallationId == id);
+                    if (affectedIds is not null) repos = repos.Where(repository => affectedIds.Contains(repository.GitHubId));
+                    await repos.ExecuteUpdateAsync(update => update.SetProperty(repository => repository.LastError, ex.PublicMessage).SetProperty(repository => repository.LastErrorAtUtc, timeProvider.GetUtcNow()), cancellationToken);
+                    var cachedItems = database.GitHubItems.Where(item => item.GitHubRepository!.InstallationId == id);
+                    if (affectedIds is not null) cachedItems = cachedItems.Where(item => affectedIds.Contains(item.GitHubRepositoryId));
+                    await cachedItems.ExecuteUpdateAsync(update => update.SetProperty(item => item.IsStale, true), cancellationToken);
+                }
                 if (attempts.Count == 0) AddFailure(null, ex.Operation ?? "LoadCredential", ex.Category, ex.PublicMessage); else EnsureFailure(attempts, null, ex);
                 run.RepositoriesDiscovered = targetIds?.Count ?? installation.Repositories.Count;
                 run.RepositoriesFailed = run.RepositoriesDiscovered;
@@ -182,11 +317,22 @@ public sealed class GitHubApplicationService(ControlCenterDbContext database, IG
             installation.State = GitHubConnectionState.Connected; installation.LastError = null; installation.LastTestedAtUtc = timeProvider.GetUtcNow(); installation.RateLimitResetAtUtc = null;
             installation.AccountLogin = allRemoteRepositories.FirstOrDefault()?.Owner;
             IReadOnlyList<RemoteGitHubRepository> remoteRepositories;
-            if (mode == GitHubSyncRunMode.Full)
+            if (mode is GitHubSyncRunMode.Full or GitHubSyncRunMode.Discovery)
             {
+                var discoveredIds = allRemoteRepositories.Select(repository => repository.Id).ToArray();
+                run.RepositoriesDiscovered = discoveredIds.Length;
+                if (mode == GitHubSyncRunMode.Discovery) run.RepositoriesSucceeded = discoveredIds.Length;
+                await UpsertRepositoriesAsync(installation, allRemoteRepositories, cancellationToken);
+                await database.GitHubRepositories.Where(repository => repository.InstallationId == id && !discoveredIds.Contains(repository.GitHubId))
+                    .ExecuteUpdateAsync(update => update.SetProperty(repository => repository.IsAvailableInInstallation, false), cancellationToken);
+                if (mode == GitHubSyncRunMode.Discovery)
+                {
+                    run.State = GitHubSyncRunState.Succeeded;
+                    run.SafeMessage = "El catálogo se actualizó; no se consultó actividad detallada.";
+                    FlushAll(); CompleteRun(run, timer); await database.SaveChangesAsync(cancellationToken);
+                    return new GitHubRecoveryResult(id, run.Id, run.State.ToString(), run.RepositoriesDiscovered, run.RepositoriesSucceeded, 0, 0, false, timeProvider.GetUtcNow(), run.SafeMessage);
+                }
                 remoteRepositories = allRemoteRepositories;
-                run.RepositoriesDiscovered = remoteRepositories.Count;
-                await UpsertRepositoriesAsync(installation, remoteRepositories, cancellationToken);
             }
             else
             {
@@ -200,6 +346,7 @@ public sealed class GitHubApplicationService(ControlCenterDbContext database, IG
                     run.RepositoriesFailed++;
                     var message = "El repositorio no está disponible en la lista autorizada de esta instalación.";
                     var cached = await database.GitHubRepositories.SingleAsync(repository => repository.InstallationId == id && repository.GitHubId == missingId, cancellationToken);
+                    cached.IsAvailableInInstallation = false;
                     cached.LastError = message; cached.LastErrorAtUtc = timeProvider.GetUtcNow();
                     await database.GitHubItems.Where(item => item.GitHubRepositoryId == missingId).ExecuteUpdateAsync(update => update.SetProperty(item => item.IsStale, true), cancellationToken);
                     AddFailure(missingId, "ValidateInstallationAccess", GitHubSyncErrorCategory.NotFoundOrInaccessible, message);
@@ -328,6 +475,7 @@ public sealed class GitHubApplicationService(ControlCenterDbContext database, IG
     {
         var query = database.GitHubRepositories.AsNoTracking().AsSplitQuery().Include(x => x.LocalLinks).Include(x => x.Items).AsQueryable();
         if (filter.InstallationId is { } installationId) query = query.Where(repository => repository.InstallationId == installationId);
+        if (filter.GitHubRepositoryId is { } githubRepositoryId) query = query.Where(repository => repository.GitHubId == githubRepositoryId);
         if (!filter.IncludeStale) query = query.Where(x => x.LastError == null && !x.Items.Any(item => item.IsStale));
         if (filter.LocalRepositoryId is { } localId) query = query.Where(x => x.LocalLinks.Any(link => link.RepositoryId == localId));
         if (!string.IsNullOrWhiteSpace(filter.Search)) query = query.Where(x => x.FullName.Contains(filter.Search) || x.Items.Any(item => (item.Title != null && item.Title.Contains(filter.Search)) || item.ExternalKey.Contains(filter.Search)));
@@ -344,6 +492,13 @@ public sealed class GitHubApplicationService(ControlCenterDbContext database, IG
         else if (link is null) database.RepositoryGitHubLinks.Add(new RepositoryGitHubLink { RepositoryId = localRepositoryId, GitHubRepositoryId = gitHubRepositoryId, IsManuallyConfirmed = true, LinkedAtUtc = timeProvider.GetUtcNow() });
         else { link.IsManuallyConfirmed = true; link.LinkedAtUtc = timeProvider.GetUtcNow(); }
         await database.SaveChangesAsync(cancellationToken);
+    }
+
+    public async Task LinkRepositoryForInstallationAsync(Guid installationId, Guid localRepositoryId, long gitHubRepositoryId, bool remove, CancellationToken cancellationToken)
+    {
+        if (!await database.GitHubRepositories.AnyAsync(repository => repository.InstallationId == installationId && repository.GitHubId == gitHubRepositoryId, cancellationToken))
+            throw new KeyNotFoundException("El repositorio GitHub no pertenece a esta instalación.");
+        await LinkRepositoryAsync(localRepositoryId, gitHubRepositoryId, remove, cancellationToken);
     }
 
     public async Task<IReadOnlyList<GitHubJiraAssociation>> GetJiraAssociationsAsync(long gitHubRepositoryId, CancellationToken cancellationToken) =>
@@ -382,16 +537,36 @@ public sealed class GitHubApplicationService(ControlCenterDbContext database, IG
 
     private async Task UpsertRepositoriesAsync(GitHubInstallation installation, IReadOnlyList<RemoteGitHubRepository> remotes, CancellationToken cancellationToken)
     {
-        foreach (var remote in remotes)
+        var uniqueRemotes = remotes.GroupBy(remote => remote.Id).Select(group => group.First()).ToArray();
+        var remoteIds = uniqueRemotes.Select(remote => remote.Id).ToArray();
+        var repositoryById = new Dictionary<long, GitHubRepository>();
+        var existingLinks = new HashSet<(Guid RepositoryId, long GitHubId)>();
+        foreach (var idBatch in remoteIds.Chunk(500))
         {
-            var repository = await database.GitHubRepositories.Include(x => x.LocalLinks).SingleOrDefaultAsync(x => x.GitHubId == remote.Id, cancellationToken);
-            if (repository is null) { repository = new GitHubRepository { GitHubId = remote.Id, InstallationId = installation.Id, OwnerLogin = remote.Owner, Name = remote.Name, FullName = remote.FullName, IsPrivate = remote.IsPrivate, SyncedAtUtc = timeProvider.GetUtcNow() }; database.GitHubRepositories.Add(repository); }
-            repository.InstallationId = installation.Id; repository.OwnerLogin = remote.Owner; repository.Name = remote.Name; repository.FullName = remote.FullName; repository.IsPrivate = remote.IsPrivate; repository.DefaultBranch = remote.DefaultBranch; repository.RemoteUpdatedAtUtc = remote.UpdatedAtUtc; repository.SyncedAtUtc = timeProvider.GetUtcNow();
-            var localRepositories = await database.Repositories.Include(x => x.Remotes).Where(x => x.RemoteUrl != null || x.Remotes.Any()).ToListAsync(cancellationToken);
+            var existingRepositories = await database.GitHubRepositories.Where(repository => idBatch.Contains(repository.GitHubId)).ToListAsync(cancellationToken);
+            foreach (var repository in existingRepositories) repositoryById[repository.GitHubId] = repository;
+            var links = await database.RepositoryGitHubLinks.Where(link => idBatch.Contains(link.GitHubRepositoryId))
+                .Select(link => new { link.RepositoryId, link.GitHubRepositoryId }).ToListAsync(cancellationToken);
+            foreach (var link in links) existingLinks.Add((link.RepositoryId, link.GitHubRepositoryId));
+        }
+        var localRepositories = await database.Repositories.Include(repository => repository.Remotes)
+            .Where(repository => repository.RemoteUrl != null || repository.Remotes.Any()).ToListAsync(cancellationToken);
+
+        foreach (var remote in uniqueRemotes)
+        {
+            if (!repositoryById.TryGetValue(remote.Id, out var repository))
+            {
+                repository = new GitHubRepository { GitHubId = remote.Id, InstallationId = installation.Id, OwnerLogin = remote.Owner, Name = remote.Name, FullName = remote.FullName, IsPrivate = remote.IsPrivate, SyncedAtUtc = timeProvider.GetUtcNow() };
+                database.GitHubRepositories.Add(repository);
+                repositoryById[remote.Id] = repository;
+            }
+            repository.InstallationId = installation.Id; repository.OwnerLogin = remote.Owner; repository.Name = remote.Name; repository.FullName = remote.FullName; repository.IsPrivate = remote.IsPrivate;
+            repository.IsArchived = remote.IsArchived; repository.IsAvailableInInstallation = true; repository.HtmlUrl = remote.HtmlUrl;
+            repository.RemoteCreatedAtUtc = remote.CreatedAtUtc; repository.RemoteUpdatedAtUtc = remote.UpdatedAtUtc; repository.RemotePushedAtUtc = remote.PushedAtUtc;
+            repository.DefaultBranch = remote.DefaultBranch; repository.LastDiscoveredAtUtc = timeProvider.GetUtcNow(); repository.SyncedAtUtc = timeProvider.GetUtcNow();
             foreach (var local in localRepositories.Where(local => local.Remotes.Any(item => MatchesGitHub(item.Url, remote.Owner, remote.Name)) || local.RemoteUrl is not null && MatchesGitHub(local.RemoteUrl, remote.Owner, remote.Name)))
             {
-                var link = await database.RepositoryGitHubLinks.FindAsync([local.Id, remote.Id], cancellationToken);
-                if (link is null) database.RepositoryGitHubLinks.Add(new RepositoryGitHubLink { RepositoryId = local.Id, GitHubRepositoryId = remote.Id, IsManuallyConfirmed = false, LinkedAtUtc = timeProvider.GetUtcNow() });
+                if (existingLinks.Add((local.Id, remote.Id))) database.RepositoryGitHubLinks.Add(new RepositoryGitHubLink { RepositoryId = local.Id, GitHubRepositoryId = remote.Id, IsManuallyConfirmed = false, LinkedAtUtc = timeProvider.GetUtcNow() });
             }
         }
         installation.LastTestedAtUtc ??= timeProvider.GetUtcNow();
@@ -406,7 +581,7 @@ public sealed class GitHubApplicationService(ControlCenterDbContext database, IG
 
     private async Task<GitHubInstallation> GetInstallationAsync(Guid id, CancellationToken cancellationToken) => await database.GitHubInstallations.Include(x => x.Repositories).SingleOrDefaultAsync(x => x.Id == id, cancellationToken) ?? throw new KeyNotFoundException();
     private static GitHubInstallationView View(GitHubInstallation x) => new(x.Id, x.Name, x.AppId, x.InstallationId, x.AccountLogin, x.State, x.LastError, x.LastTestedAtUtc, x.LastSuccessfulSyncAtUtc, x.RateLimitResetAtUtc, x.Repositories.Count);
-    private static GitHubSyncRunView RunView(GitHubSyncRun x) => new(x.Id, x.InstallationId, x.CorrelationId, x.Mode.ToString(), x.TargetRepositoryIdsJson is null ? [] : System.Text.Json.JsonSerializer.Deserialize<long[]>(x.TargetRepositoryIdsJson) ?? [], x.StartedAtUtc, x.CompletedAtUtc, x.DurationMilliseconds, x.State.ToString(), x.RepositoriesDiscovered, x.RepositoriesSucceeded, x.RepositoriesFailed, x.ItemsProcessed, x.HttpRequestCount, x.SafeMessage);
+    private static GitHubSyncRunView RunView(GitHubSyncRun x) => new(x.Id, x.InstallationId, x.CorrelationId, x.Mode.ToString(), x.TargetRepositoryIdsJson is null ? [] : System.Text.Json.JsonSerializer.Deserialize<long[]>(x.TargetRepositoryIdsJson) ?? [], x.ScopeProjectId, x.StartedAtUtc, x.CompletedAtUtc, x.DurationMilliseconds, x.State.ToString(), x.RepositoriesDiscovered, x.RepositoriesSucceeded, x.RepositoriesFailed, x.ItemsProcessed, x.HttpRequestCount, x.SafeMessage);
     private static GitHubSyncOperationView OperationView(GitHubSyncOperationResult x, string? repositoryName) => new(x.Id, x.GitHubRepositoryId, repositoryName, x.Operation, x.HttpMethod, x.RequestCount, x.RetryCount, x.DurationMilliseconds, x.Result, x.HttpStatusCode, x.ErrorCategory?.ToString(), x.SafeMessage, x.GitHubRequestId, x.RateLimitLimit, x.RateLimitRemaining, x.RateLimitResetAtUtc, x.RateLimitUsed, x.RateLimitResource, x.RetryAfterSeconds);
     private void CompleteRun(GitHubSyncRun run, Stopwatch timer)
     {

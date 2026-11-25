@@ -63,6 +63,7 @@ public sealed class EfAlertSnapshotProvider(IDbContextFactory<ControlCenterDbCon
         }
 
         var githubRepositories = await db.GitHubRepositories.AsNoTracking().Include(x => x.Installation).Include(x => x.LocalLinks).ToListAsync(ct);
+        var componentRepositoryLinks = await db.ProjectComponentRepositories.AsNoTracking().Select(x => new ProjectRepositoryLink(x.RepositoryId, x.Component!.ProjectId)).ToListAsync(ct);
         var githubById = githubRepositories.ToDictionary(x => x.GitHubId);
         foreach (var installation in await db.GitHubInstallations.AsNoTracking().ToListAsync(ct))
         {
@@ -71,7 +72,7 @@ public sealed class EfAlertSnapshotProvider(IDbContextFactory<ControlCenterDbCon
                 $"GitHub · {CleanLabel(installation.Name)}", "El estado del conector GitHub requiere atención.",
                 true, true, state, installation.LastSuccessfulSyncAtUtc ?? installation.LastTestedAtUtc, [], now));
             coverage.Add(Coverage($"github:{installation.Id:N}", state, installation.LastSuccessfulSyncAtUtc, installation.LastSuccessfulSyncAtUtc ?? installation.LastTestedAtUtc, installation.LastError));
-            foreach (var projectId in githubRepositories.Where(x => x.InstallationId == installation.Id).SelectMany(x => x.LocalLinks).Select(x => x.Repository?.ProjectId).Where(x => x.HasValue).Select(x => x!.Value).Distinct())
+            foreach (var projectId in githubRepositories.Where(x => x.InstallationId == installation.Id).SelectMany(repository => LinkedProjectIds(repository, componentRepositoryLinks)).Distinct())
                 if (projectMap.TryGetValue(projectId, out var project)) project.Coverage.Add(Coverage($"github:{installation.Id:N}", state, installation.LastSuccessfulSyncAtUtc, installation.LastSuccessfulSyncAtUtc ?? installation.LastTestedAtUtc, installation.LastError));
         }
         var githubItems = await db.GitHubItems.AsNoTracking().Include(x => x.GitHubRepository).ThenInclude(x => x!.Installation)
@@ -80,13 +81,14 @@ public sealed class EfAlertSnapshotProvider(IDbContextFactory<ControlCenterDbCon
         {
             if (item.GitHubRepository is null) continue;
             var installed = item.GitHubRepository.Installation;
-            var fresh = !item.IsStale && installed?.State == GitHubConnectionState.Connected &&
-                    installed.LastSuccessfulSyncAtUtc is { } sync && now - sync < MaximumCacheAge;
-            foreach (var projectId in LinkedProjectIds(item.GitHubRepository))
+            var monitoredAndAvailable = item.GitHubRepository.IsMonitored && item.GitHubRepository.IsAvailableInInstallation;
+            var fresh = monitoredAndAvailable && !item.IsStale && installed?.State == GitHubConnectionState.Connected &&
+                    item.GitHubRepository.LastSuccessfulSyncAtUtc is { } sync && now - sync < MaximumCacheAge;
+            foreach (var projectId in LinkedProjectIds(item.GitHubRepository, componentRepositoryLinks))
             {
                 observations.Add(Observation("pr-inactive", projectId, AlertSourceKind.GitHubPullRequest,
                     $"{item.GitHubRepositoryId}:{item.ExternalKey}", "pull-request", $"PR {item.ExternalKey}: {CleanLabel(item.Title)}",
-                    "El pull request permanece abierto sin actividad reciente.", true, fresh, item.State,
+                    "El pull request permanece abierto sin actividad reciente.", monitoredAndAvailable, fresh, item.State,
                     item.RemoteUpdatedAtUtc, [], item.SyncedAtUtc));
                 if (projectMap.TryGetValue(projectId, out var project) && fresh && item.State?.Equals("open", StringComparison.OrdinalIgnoreCase) == true)
                     project.OpenPullRequests++;
@@ -98,13 +100,14 @@ public sealed class EfAlertSnapshotProvider(IDbContextFactory<ControlCenterDbCon
             var latest = group.OrderByDescending(x => x.RemoteUpdatedAtUtc ?? x.SyncedAtUtc).ThenByDescending(x => x.SyncedAtUtc).First();
             if (latest.GitHubRepository is null || string.IsNullOrWhiteSpace(latest.Sha)) continue;
             var installation = latest.GitHubRepository.Installation;
-            var fresh = !latest.IsStale && installation?.State == GitHubConnectionState.Connected &&
-                    installation.LastSuccessfulSyncAtUtc is { } sync && now - sync < MaximumCacheAge;
-            foreach (var projectId in LinkedProjectIds(latest.GitHubRepository))
+            var monitoredAndAvailable = latest.GitHubRepository.IsMonitored && latest.GitHubRepository.IsAvailableInInstallation;
+            var fresh = monitoredAndAvailable && !latest.IsStale && installation?.State == GitHubConnectionState.Connected &&
+                    latest.GitHubRepository.LastSuccessfulSyncAtUtc is { } sync && now - sync < MaximumCacheAge;
+            foreach (var projectId in LinkedProjectIds(latest.GitHubRepository, componentRepositoryLinks))
             {
                 observations.Add(Observation("ci-failed", projectId, AlertSourceKind.GitHubCheck,
                     $"{latest.GitHubRepositoryId}:{latest.Sha}:{group.Key.Check}", $"sha:{latest.Sha}",
-                    $"CI · {CleanLabel(group.Key.Check)}", "El resultado de CI más reciente conocido está fallido.", true, fresh,
+                    $"CI · {CleanLabel(group.Key.Check)}", "El resultado de CI más reciente conocido está fallido.", monitoredAndAvailable, fresh,
                     NormalizeCiState(latest.State), latest.RemoteUpdatedAtUtc ?? latest.SyncedAtUtc, [], latest.SyncedAtUtc));
                 if (projectMap.TryGetValue(projectId, out var project) && fresh && NormalizeCiState(latest.State) == "failed") project.FailedCiChecks++;
             }
@@ -266,8 +269,11 @@ public sealed class EfAlertSnapshotProvider(IDbContextFactory<ControlCenterDbCon
         (attempt.ArtifactHashSha256 is null || attempt.ArtifactHashSha256 == verification.ObservedArtifactHashSha256) &&
         (attempt.ArtifactIdentifier is null || attempt.ArtifactIdentifier == verification.ObservedArtifactIdentifier);
 
-    private static IEnumerable<Guid> LinkedProjectIds(GitHubRepository repository) => repository.LocalLinks
-        .Select(x => x.Repository?.ProjectId).Where(x => x.HasValue).Select(x => x!.Value).Distinct();
+    private static IEnumerable<Guid> LinkedProjectIds(GitHubRepository repository, IReadOnlyCollection<ProjectRepositoryLink> componentRepositoryLinks) =>
+        repository.LocalLinks.Select(x => x.Repository?.ProjectId).Where(x => x.HasValue).Select(x => x!.Value)
+            .Concat(componentRepositoryLinks.Where(link => repository.LocalLinks.Any(local => local.RepositoryId == link.RepositoryId)).Select(link => link.ProjectId)).Distinct();
+
+    private sealed record ProjectRepositoryLink(Guid RepositoryId, Guid ProjectId);
 
     private static AlertConditionObservation Observation(string rule, Guid? project, AlertSourceKind source, string sourceKey,
         string scope, string title, string description, bool applicable, bool complete, string? state,

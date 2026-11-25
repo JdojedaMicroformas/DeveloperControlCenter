@@ -13,7 +13,7 @@ public sealed class RepositoryRemote
 public enum GitHubConnectionState { NotTested, Connected, InvalidCredentials, InsufficientPermissions, Offline, RateLimited, Error }
 public enum GitHubAssociationState { Suggested, Confirmed, Dismissed }
 public enum GitHubSyncRunState { Running, Succeeded, PartialSuccess, Failed, Cancelled, Interrupted }
-public enum GitHubSyncRunMode { Full, SelectedRepositories, StaleRepositories }
+public enum GitHubSyncRunMode { Full, SelectedRepositories, StaleRepositories, Discovery, Monitored, Project }
 public enum GitHubSyncErrorCategory { AuthenticationFailed, PermissionDenied, PrimaryRateLimit, SecondaryRateLimit, NotFoundOrInaccessible, EmptyRepository, ValidationError, RemoteServiceError, NetworkError, Timeout, Cancelled, PersistenceError, Unknown }
 
 public sealed class GitHubInstallation
@@ -42,7 +42,14 @@ public sealed class GitHubRepository
     public required string FullName { get; set; }
     public string? DefaultBranch { get; set; }
     public bool IsPrivate { get; set; }
+    public bool IsArchived { get; set; }
+    public bool IsAvailableInInstallation { get; set; } = true;
+    public bool IsMonitored { get; set; }
+    public string? HtmlUrl { get; set; }
+    public DateTimeOffset? RemoteCreatedAtUtc { get; set; }
     public DateTimeOffset? RemoteUpdatedAtUtc { get; set; }
+    public DateTimeOffset? RemotePushedAtUtc { get; set; }
+    public DateTimeOffset? LastDiscoveredAtUtc { get; set; }
     public DateTimeOffset SyncedAtUtc { get; set; }
     public DateTimeOffset? LastSuccessfulSyncAtUtc { get; set; }
     public DateTimeOffset? LastErrorAtUtc { get; set; }
@@ -88,6 +95,7 @@ public sealed class GitHubSyncRun
     public required string CorrelationId { get; set; }
     public GitHubSyncRunMode Mode { get; set; } = GitHubSyncRunMode.Full;
     public string? TargetRepositoryIdsJson { get; set; }
+    public Guid? ScopeProjectId { get; set; }
     public DateTimeOffset StartedAtUtc { get; set; }
     public DateTimeOffset? CompletedAtUtc { get; set; }
     public long? DurationMilliseconds { get; set; }

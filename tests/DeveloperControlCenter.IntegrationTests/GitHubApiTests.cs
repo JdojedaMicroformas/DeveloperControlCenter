@@ -211,6 +211,114 @@ public sealed class GitHubApiTests
     }
 
     [Fact]
+    public async Task DiscoveryCatalogMonitoringAndScopedSyncArePersistentAndDoNotLoadUnmonitoredActivity()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"dcc-github-catalog-{Guid.NewGuid():N}"); Directory.CreateDirectory(directory);
+        var databasePath = Path.Combine(directory, "api.db");
+        var fakeRemote = new FakeRemote { RepositoryCount = 276 };
+        try
+        {
+            Guid installationId;
+            using (var factory = new GitHubApiFactory(databasePath, fakeRemote))
+            using (var client = factory.CreateClient())
+            using (var rsa = RSA.Create(2048))
+            {
+                var created = await client.PostAsJsonAsync("/api/github/installations", new GitHubInstallationInput("Catalog", 1, 2, rsa.ExportRSAPrivateKeyPem()));
+                created.EnsureSuccessStatusCode();
+                using var createdJson = System.Text.Json.JsonDocument.Parse(await created.Content.ReadAsStringAsync());
+                installationId = createdJson.RootElement.GetProperty("id").GetGuid();
+
+                var discovery = await client.PostAsync($"/api/github/installations/{installationId}/discover", null);
+                discovery.EnsureSuccessStatusCode();
+                using var discoveryJson = System.Text.Json.JsonDocument.Parse(await discovery.Content.ReadAsStringAsync());
+                Assert.Equal(276, discoveryJson.RootElement.GetProperty("repositoriesAvailable").GetInt32());
+                Assert.Empty(fakeRemote.RequestedRepositoryIds);
+
+                fakeRemote.IsOffline = true;
+                Assert.Equal(HttpStatusCode.ServiceUnavailable, (await client.PostAsync($"/api/github/installations/{installationId}/discover", null)).StatusCode);
+                fakeRemote.IsOffline = false;
+                using (var afterFailedDiscovery = System.Text.Json.JsonDocument.Parse(await (await client.GetAsync($"/api/github/installations/{installationId}/repository-catalog?isAvailable=true&pageSize=100")).Content.ReadAsStringAsync()))
+                {
+                    Assert.Equal(276, afterFailedDiscovery.RootElement.GetProperty("totalCount").GetInt32());
+                    Assert.Equal(0, afterFailedDiscovery.RootElement.GetProperty("summary").GetProperty("stale").GetInt32());
+                }
+
+                var catalog = await client.GetFromJsonAsync<System.Text.Json.JsonElement>($"/api/github/installations/{installationId}/repository-catalog?page=1&pageSize=25");
+                Assert.Equal(276, catalog.GetProperty("totalCount").GetInt32());
+                Assert.Equal(25, catalog.GetProperty("items").GetArrayLength());
+                Assert.Equal(276, catalog.GetProperty("summary").GetProperty("available").GetInt32());
+                Assert.Equal(0, catalog.GetProperty("summary").GetProperty("monitored").GetInt32());
+
+                var monitoredIds = Enumerable.Range(0, 15).Select(index => 10_000L + index).ToArray();
+                var monitor = await client.PutAsJsonAsync($"/api/github/installations/{installationId}/repositories/monitoring", new GitHubRepositoryMonitoringRequest(monitoredIds, true));
+                Assert.Equal(HttpStatusCode.NoContent, monitor.StatusCode);
+                fakeRemote.RequestedRepositoryIds.Clear();
+                var monitoredSync = await client.PostAsync($"/api/github/installations/{installationId}/sync-monitored", null);
+                monitoredSync.EnsureSuccessStatusCode();
+                Assert.Equal(15, fakeRemote.RequestedRepositoryIds.Count);
+                Assert.All(fakeRemote.RequestedRepositoryIds, id => Assert.Contains(id, monitoredIds));
+                Assert.Equal(15, fakeRemote.RequestedRepositoryIds.Count);
+
+                using var runs = System.Text.Json.JsonDocument.Parse(await (await client.GetAsync($"/api/github/installations/{installationId}/sync-runs?page=1&pageSize=20")).Content.ReadAsStringAsync());
+                Assert.Equal("Monitored", runs.RootElement[0].GetProperty("mode").GetString());
+                using var status = System.Text.Json.JsonDocument.Parse(await (await client.GetAsync($"/api/github/installations/{installationId}/sync-status")).Content.ReadAsStringAsync());
+                Assert.Null(status.RootElement.GetProperty("lastGlobalSyncSuccessAtUtc").GetString());
+
+                var project = new Project { Name = "Catalog project" };
+                var directlyLinked = new Repository { Project = project, Path = Path.Combine(directory, "direct") };
+                var componentOnly = new Repository { Path = Path.Combine(directory, "component") };
+                var unrelated = new Repository { Path = Path.Combine(directory, "unrelated") };
+                var component = new ProjectComponent { Project = project, Name = "Backend", Kind = ProjectComponentKind.Backend };
+                await using (var database = factory.Services.GetRequiredService<IDbContextFactory<ControlCenterDbContext>>().CreateDbContext())
+                {
+                    database.Projects.Add(project);
+                    database.Repositories.AddRange(directlyLinked, componentOnly, unrelated);
+                    database.ProjectComponents.Add(component);
+                    database.ProjectComponentRepositories.Add(new ProjectComponentRepository { Component = component, Repository = componentOnly });
+                    database.RepositoryGitHubLinks.AddRange(
+                        new RepositoryGitHubLink { Repository = directlyLinked, GitHubRepositoryId = 10_000, IsManuallyConfirmed = true },
+                        new RepositoryGitHubLink { Repository = componentOnly, GitHubRepositoryId = 10_001, IsManuallyConfirmed = true },
+                        new RepositoryGitHubLink { Repository = unrelated, GitHubRepositoryId = 10_002, IsManuallyConfirmed = true });
+                    await database.SaveChangesAsync();
+                }
+
+                fakeRemote.RequestedRepositoryIds.Clear();
+                var projectSync = await client.PostAsync($"/api/github/installations/{installationId}/projects/{project.Id}/sync", null);
+                projectSync.EnsureSuccessStatusCode();
+                Assert.Equal(new long[] { 10_000, 10_001 }, fakeRemote.RequestedRepositoryIds.Order().ToArray());
+                using var scopedRuns = System.Text.Json.JsonDocument.Parse(await (await client.GetAsync($"/api/github/installations/{installationId}/sync-runs?page=1&pageSize=20")).Content.ReadAsStringAsync());
+                Assert.Equal("Project", scopedRuns.RootElement[0].GetProperty("mode").GetString());
+                Assert.Equal(project.Id, scopedRuns.RootElement[0].GetProperty("scopeProjectId").GetGuid());
+
+                var unmonitor = await client.PutAsJsonAsync($"/api/github/installations/{installationId}/repositories/10000/monitoring", new GitHubRepositoryMonitoringInput(false));
+                Assert.Equal(HttpStatusCode.NoContent, unmonitor.StatusCode);
+                fakeRemote.ExcludedRepositoryIds.Add(10_002);
+                fakeRemote.RepositoryCount = 277;
+                fakeRemote.RemoteNames[10_276] = "octo/new-repo";
+                fakeRemote.RemoteNames[10_004] = "octo/renamed-stable-id";
+                Assert.True((await client.PostAsync($"/api/github/installations/{installationId}/discover", null)).IsSuccessStatusCode);
+                using var finalCatalog = System.Text.Json.JsonDocument.Parse(await (await client.GetAsync($"/api/github/installations/{installationId}/repository-catalog?search=new-repo&pageSize=10")).Content.ReadAsStringAsync());
+                Assert.Equal("octo/new-repo", finalCatalog.RootElement.GetProperty("items")[0].GetProperty("fullName").GetString());
+                Assert.False(finalCatalog.RootElement.GetProperty("items")[0].GetProperty("isMonitored").GetBoolean());
+                Assert.Equal(1, finalCatalog.RootElement.GetProperty("summary").GetProperty("unavailable").GetInt32());
+                using var renamed = System.Text.Json.JsonDocument.Parse(await (await client.GetAsync($"/api/github/installations/{installationId}/repository-catalog?search=renamed-stable-id&pageSize=10")).Content.ReadAsStringAsync());
+                Assert.Equal(10_004, renamed.RootElement.GetProperty("items")[0].GetProperty("gitHubId").GetInt64());
+                Assert.True(renamed.RootElement.GetProperty("items")[0].GetProperty("isMonitored").GetBoolean());
+                Assert.Equal(HttpStatusCode.NotFound, (await client.PutAsJsonAsync($"/api/github/installations/{installationId}/repositories/999999/monitoring", new GitHubRepositoryMonitoringInput(true))).StatusCode);
+            }
+
+            using (var restartedFactory = new GitHubApiFactory(databasePath, fakeRemote))
+            using (var restartedClient = restartedFactory.CreateClient())
+            {
+                using var persisted = System.Text.Json.JsonDocument.Parse(await (await restartedClient.GetAsync($"/api/github/installations/{installationId}/repository-catalog?isMonitored=true&pageSize=100")).Content.ReadAsStringAsync());
+                Assert.Equal(14, persisted.RootElement.GetProperty("totalCount").GetInt32());
+                Assert.All(persisted.RootElement.GetProperty("items").EnumerateArray(), item => Assert.True(item.GetProperty("isMonitored").GetBoolean()));
+            }
+        }
+        finally { Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); if (Directory.Exists(directory)) Directory.Delete(directory, true); }
+    }
+
+    [Fact]
     public async Task SelectedRecoveryCanRecoverFiveOfEightAndRetryAllRemainingFailures()
     {
         var directory = Path.Combine(Path.GetTempPath(), $"dcc-github-recovery-outcomes-{Guid.NewGuid():N}"); Directory.CreateDirectory(directory);
@@ -459,19 +567,29 @@ public sealed class GitHubApiTests
         public bool FailRepositoryItems { get; set; }
         public int RepositoryCount { get; set; } = 1;
         public HashSet<long> FailRepositoryIds { get; set; } = [];
-        public List<long> RequestedRepositoryIds { get; } = [];
+        public HashSet<long> ExcludedRepositoryIds { get; set; } = [];
+        public Dictionary<long, string> RemoteNames { get; } = [];
+        public int RepositoryListRequests { get; private set; }
+        public HashSet<long> RequestedRepositoryIds { get; } = [];
         public TaskCompletionSource? RepositoryListGate { get; set; }
         public TaskCompletionSource RepositoryListEntered { get; set; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public IGitHubRemoteClient Create(long appId, long installationId, string privateKeyPem, Action<GitHubHttpAttempt>? diagnostics = null, string? correlationId = null) { _diagnostics = diagnostics; return this; }
         public async Task<IReadOnlyList<RemoteGitHubRepository>> GetInstallationRepositoriesAsync(CancellationToken cancellationToken)
         {
+            RepositoryListRequests++;
             _diagnostics?.Invoke(new("ListInstallationRepositories", null, "GET", IsOffline ? null : 200, 3, 1, IsOffline ? "Failed" : "Succeeded", IsOffline ? GitHubSyncErrorCategory.NetworkError : null, IsOffline ? "No se pudo establecer conexión con GitHub." : null, "test-request-1", null, null, null, null, null, null));
             RepositoryListEntered.TrySetResult();
             if (RepositoryListGate is not null) await RepositoryListGate.Task.WaitAsync(cancellationToken);
             if (IsOffline) throw new GitHubRemoteException(GitHubConnectionState.Offline, "simulated offline", category: GitHubSyncErrorCategory.NetworkError, operation: "ListInstallationRepositories");
-            return RepositoryCount == 1
+            var repositories = RepositoryCount == 1
                 ? [new RemoteGitHubRepository(44, "octo", "private-renamed", "octo/private-renamed", true, "main", DateTimeOffset.UtcNow)]
                 : Enumerable.Range(0, RepositoryCount).Select(index => new RemoteGitHubRepository(10_000 + index, "octo", $"repo-{index:000}", $"octo/repo-{index:000}", true, "main", DateTimeOffset.UtcNow)).ToArray();
+            return repositories.Where(repository => !ExcludedRepositoryIds.Contains(repository.Id)).Select(repository =>
+            {
+                if (!RemoteNames.TryGetValue(repository.Id, out var fullName)) return repository with { IsArchived = repository.Id % 2 == 0, HtmlUrl = $"https://github.com/{repository.FullName}", CreatedAtUtc = DateTimeOffset.UtcNow.AddYears(-2), PushedAtUtc = DateTimeOffset.UtcNow };
+                var parts = fullName.Split('/', 2);
+                return repository with { Owner = parts[0], Name = parts[^1], FullName = fullName, IsArchived = repository.Id % 2 == 0, HtmlUrl = $"https://github.com/{fullName}" };
+            }).ToArray();
         }
         public Task<IReadOnlyList<RemoteGitHubItem>> GetRepositoryItemsAsync(string owner, string repository, CancellationToken cancellationToken, long? gitHubRepositoryId = null)
         {

@@ -15,7 +15,7 @@ Principios: estado de autenticación separado del resultado de sync; cache nunca
 | Cache e idempotencia | Upsert con clave única, guardar por repo, marcar error/items stale, conservar asociaciones; éxito por repositorio separado | Lookup individual por item; optimización del N+1 pendiente |
 | Estado | `GitHubConnectionState` separado de `GitHubSyncRunState`; estado global y selective derivado del historial | `NotApplicable` no se usa; optimización futura según selección monitoreada |
 | Reintentos | 3 intentos solo 403/429 de rate-limit, espera acotada | No retry selectivo de 5xx/timeouts/red; sin jitter, cabecera de retry no se conserva completa |
-| Selección | Full sync y reintentos dirigidos a IDs validados (selección, stale o uno) | Sin selección monitoreada persistente |
+| Selección | Preferencia local persistente por repositorio; catálogo paginado; sync por selección, monitoreados o proyecto | Historial de ejecuciones ya grandes y concurrencia serial; A.13 medirá/optimizará el costo |
 | Concurrencia | Secuencial por repositorio y un run activo por instalación, respaldado por índice SQLite único | No hay paralelismo ni cancelación desde una acción independiente |
 | Progreso/cancelación | Run consultable; cancellation token marca `Cancelled`; al reiniciar, run abierto pasa a `Interrupted` | El endpoint HTTP espera hasta completar; no hay stream de progreso |
 | Observabilidad | Ejecuciones por modo, resultado parcial/total, fechas globales y por repo, stale y diagnóstico de A.10 | Retención y optimización del N+1 pendientes |
@@ -111,6 +111,14 @@ La recuperación consulta una vez el listado autorizado de instalación para val
 **Aceptación:** usuario puede elegir subconjunto persistente; endpoint recibe selección validada; ninguna ruta predeterminada inicia sync masivo inadvertido; conteo/alcance se confirma antes de comenzar.
 
 **Dependencias:** A.10 y A.11.
+
+**Estado de implementación REL-02A.12:** implementado localmente en la rama de certificación. `GitHubRepository.IsMonitored` se agrega como preferencia local predeterminada `false`; `IsAvailableInInstallation` separa descubrimiento/autorización de retención histórica. `Discovery` consulta el listado de instalación, actualiza metadatos y reconcilia ausencias como no disponibles, pero no pide actividad ni avanza el éxito global. Los repositorios nuevos no heredan el monitoreo. Los datos, links e items existentes permanecen almacenados.
+
+El catálogo (`GET /repository-catalog`) filtra y pagina en SQLite (máximo 100 por página) y agrega conteos. La UI permite filtros, selección por página, monitorear/pausar, sync de monitoreados, selección explícita, sync por proyecto (repositorios del proyecto y sus componentes) y un full sync con confirmación. Los alcances dirigidos tienen límite de 300. Test Access solo valida acceso y no altera el catálogo. Pausar monitoreo no elimina asociaciones ni caché. Discovery solo marca como no disponibles al completar correctamente el listado; un error o interrupción conserva el estado anterior.
+
+**API implementada:** `POST /installations/{id}/discover`, `GET /installations/{id}/repository-catalog`, `PUT /installations/{id}/repositories/monitoring` (bulk y por ID), `POST /installations/{id}/sync-monitored`, `POST /installations/{id}/sync-selected`, `POST /installations/{id}/projects/{projectId}/sync`, lectura de repositorios locales del proyecto y vínculo GitHub/local limitado a instalación. No se envían escrituras a GitHub.
+
+**Validación:** prueba HTTP simulada a escala y persistencia SQLite temporal; la evidencia final vive en `docs/verification/REL-02A.12-github-repository-monitoring.md`. No incluye certificación de GitHub real ni de la base Personal.
 
 ### INC-REL-02A.13 — Paginación/escala y persistencia eficiente (prioridad 4)
 

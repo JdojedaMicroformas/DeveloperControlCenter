@@ -940,11 +940,27 @@ namespace DeveloperControlCenter.Infrastructure.Persistence.Migrations
                         .HasMaxLength(401)
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("HtmlUrl")
+                        .HasMaxLength(2048)
+                        .HasColumnType("TEXT");
+
                     b.Property<Guid>("InstallationId")
                         .HasColumnType("TEXT");
 
+                    b.Property<bool>("IsArchived")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("IsAvailableInInstallation")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("IsMonitored")
+                        .HasColumnType("INTEGER");
+
                     b.Property<bool>("IsPrivate")
                         .HasColumnType("INTEGER");
+
+                    b.Property<DateTimeOffset?>("LastDiscoveredAtUtc")
+                        .HasColumnType("TEXT");
 
                     b.Property<string>("LastError")
                         .HasMaxLength(1200)
@@ -966,6 +982,12 @@ namespace DeveloperControlCenter.Infrastructure.Persistence.Migrations
                         .HasMaxLength(200)
                         .HasColumnType("TEXT");
 
+                    b.Property<DateTimeOffset?>("RemoteCreatedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset?>("RemotePushedAtUtc")
+                        .HasColumnType("TEXT");
+
                     b.Property<DateTimeOffset?>("RemoteUpdatedAtUtc")
                         .HasColumnType("TEXT");
 
@@ -975,6 +997,8 @@ namespace DeveloperControlCenter.Infrastructure.Persistence.Migrations
                     b.HasKey("GitHubId");
 
                     b.HasIndex("InstallationId", "FullName");
+
+                    b.HasIndex("InstallationId", "IsMonitored", "IsAvailableInInstallation");
 
                     b.ToTable("GitHubRepositories");
                 });
@@ -1098,6 +1122,9 @@ namespace DeveloperControlCenter.Infrastructure.Persistence.Migrations
                         .HasMaxLength(500)
                         .HasColumnType("TEXT");
 
+                    b.Property<Guid?>("ScopeProjectId")
+                        .HasColumnType("TEXT");
+
                     b.Property<long>("StartedAtUtc")
                         .HasColumnType("INTEGER");
 
@@ -1113,6 +1140,8 @@ namespace DeveloperControlCenter.Infrastructure.Persistence.Migrations
                     b.HasIndex("InstallationId")
                         .IsUnique()
                         .HasFilter("\"State\" = 0");
+
+                    b.HasIndex("ScopeProjectId");
 
                     b.HasIndex("InstallationId", "StartedAtUtc");
 

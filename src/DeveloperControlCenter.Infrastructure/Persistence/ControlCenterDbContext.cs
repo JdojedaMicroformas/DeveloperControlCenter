@@ -246,7 +246,9 @@ public sealed class ControlCenterDbContext(DbContextOptions<ControlCenterDbConte
             entity.Property(x => x.FullName).HasMaxLength(401).IsRequired();
             entity.Property(x => x.DefaultBranch).HasMaxLength(512);
             entity.Property(x => x.LastError).HasMaxLength(1200);
+            entity.Property(x => x.HtmlUrl).HasMaxLength(2048);
             entity.HasIndex(x => new { x.InstallationId, x.FullName });
+            entity.HasIndex(x => new { x.InstallationId, x.IsMonitored, x.IsAvailableInInstallation });
             entity.HasOne(x => x.Installation).WithMany(x => x.Repositories).HasForeignKey(x => x.InstallationId).OnDelete(DeleteBehavior.Cascade);
         });
         modelBuilder.Entity<RepositoryGitHubLink>(entity =>
@@ -274,6 +276,7 @@ public sealed class ControlCenterDbContext(DbContextOptions<ControlCenterDbConte
             entity.Property(x => x.CorrelationId).HasMaxLength(64).IsRequired();
             entity.Property(x => x.SafeMessage).HasMaxLength(500);
             entity.Property(x => x.TargetRepositoryIdsJson).HasMaxLength(8192);
+            entity.HasIndex(x => x.ScopeProjectId);
             entity.Property(x => x.StartedAtUtc).HasConversion(value => value.ToUnixTimeMilliseconds(), value => DateTimeOffset.FromUnixTimeMilliseconds(value)).HasColumnType("INTEGER");
             entity.HasIndex(x => new { x.InstallationId, x.StartedAtUtc });
             entity.HasIndex(x => x.InstallationId).IsUnique().HasFilter("\"State\" = 0");

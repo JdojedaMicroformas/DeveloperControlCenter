@@ -4,15 +4,18 @@ namespace DeveloperControlCenter.Application.GitHub;
 
 public sealed record GitHubInstallationInput(string Name, long AppId, long InstallationId, string PrivateKeyPem);
 public sealed record GitHubInstallationView(Guid Id, string Name, long AppId, long InstallationId, string? AccountLogin, GitHubConnectionState State, string? LastError, DateTimeOffset? LastTestedAtUtc, DateTimeOffset? LastSuccessfulSyncAtUtc, DateTimeOffset? RateLimitResetAtUtc, int RepositoryCount);
-public sealed record GitHubRepositoryView(long GitHubId, string OwnerLogin, string Name, string FullName, bool IsPrivate, string? DefaultBranch, DateTimeOffset SyncedAtUtc, bool IsStale, IReadOnlyList<Guid> LocalRepositoryIds, IReadOnlyList<GitHubItemView> Items);
+public sealed record GitHubRepositoryView(long GitHubId, string OwnerLogin, string Name, string FullName, bool IsPrivate, string? DefaultBranch, DateTimeOffset SyncedAtUtc, DateTimeOffset? LastSuccessfulSyncAtUtc, bool IsStale, IReadOnlyList<Guid> LocalRepositoryIds, IReadOnlyList<GitHubItemView> Items);
 public sealed record GitHubItemView(GitHubItemKind Kind, string ExternalKey, string? Title, string? State, string? Sha, string? Branch, string? Url, DateTimeOffset? UpdatedAtUtc, bool IsStale);
 public sealed record GitHubSyncResult(Guid InstallationId, int Repositories, int Items, DateTimeOffset CompletedAtUtc, bool IsStale, string? Message);
-public sealed record GitHubSyncRunView(Guid Id, Guid InstallationId, string CorrelationId, DateTimeOffset StartedAtUtc, DateTimeOffset? CompletedAtUtc, long? DurationMilliseconds, string State, int RepositoriesDiscovered, int RepositoriesSucceeded, int RepositoriesFailed, int ItemsProcessed, int HttpRequestCount, string? SafeMessage);
+public sealed record GitHubSyncRunView(Guid Id, Guid InstallationId, string CorrelationId, string Mode, IReadOnlyList<long> TargetRepositoryIds, DateTimeOffset StartedAtUtc, DateTimeOffset? CompletedAtUtc, long? DurationMilliseconds, string State, int RepositoriesDiscovered, int RepositoriesSucceeded, int RepositoriesFailed, int ItemsProcessed, int HttpRequestCount, string? SafeMessage);
 public sealed record GitHubSyncOperationView(long Id, long? GitHubRepositoryId, string? RepositoryName, string Operation, string HttpMethod, int RequestCount, int RetryCount, long DurationMilliseconds, string Result, int? HttpStatusCode, string? ErrorCategory, string? SafeMessage, string? GitHubRequestId, long? RateLimitLimit, long? RateLimitRemaining, DateTimeOffset? RateLimitResetAtUtc, long? RateLimitUsed, string? RateLimitResource, int? RetryAfterSeconds);
 public sealed record GitHubSyncOperationPage(IReadOnlyList<GitHubSyncOperationView> Items, int Page, int PageSize, int TotalCount);
 public sealed record GitHubSyncDiagnosticsSummary(Guid InstallationId, int Runs, int PartialRuns, int FailedRuns, int RepositoriesFailed, int HttpRequests, IReadOnlyDictionary<string, int> ErrorsByCategory);
+public sealed record GitHubSyncStatusView(Guid InstallationId, string ConnectionState, DateTimeOffset? LastConnectionCheckAtUtc, string? LatestGlobalSyncState, DateTimeOffset? LastGlobalSyncAttemptAtUtc, DateTimeOffset? LastGlobalSyncSuccessAtUtc, string? LatestSelectiveRecoveryState, DateTimeOffset? LastSelectiveRecoveryAtUtc, int StaleRepositoryCount, bool IsRunning, DateTimeOffset? RateLimitResetAtUtc);
+public sealed record GitHubRecoveryRequest(IReadOnlyList<long> GitHubRepositoryIds);
+public sealed record GitHubRecoveryResult(Guid InstallationId, Guid RunId, string State, int RepositoriesRequested, int RepositoriesSucceeded, int RepositoriesFailed, int ItemsProcessed, bool HasStaleRepositories, DateTimeOffset CompletedAtUtc, string? Message);
 public sealed record GitHubHttpAttempt(string Operation, long? GitHubRepositoryId, string HttpMethod, int? HttpStatusCode, long DurationMilliseconds, int AttemptNumber, string Result, GitHubSyncErrorCategory? ErrorCategory, string? SafeMessage, string? GitHubRequestId, long? RateLimitLimit, long? RateLimitRemaining, DateTimeOffset? RateLimitResetAtUtc, long? RateLimitUsed, string? RateLimitResource, int? RetryAfterSeconds, string? CorrelationId = null);
-public sealed record GitHubRepositoryFilter(string? Search, Guid? LocalRepositoryId, GitHubItemKind? Kind, bool IncludeStale = true);
+public sealed record GitHubRepositoryFilter(string? Search, Guid? LocalRepositoryId, GitHubItemKind? Kind, bool IncludeStale = true, Guid? InstallationId = null);
 public sealed record GitHubJiraLinkRequest(Guid JiraIssueId, GitHubAssociationState State);
 
 public interface IGitHubApplicationService
@@ -22,6 +25,10 @@ public interface IGitHubApplicationService
     Task DeleteInstallationAsync(Guid id, CancellationToken cancellationToken);
     Task<GitHubInstallationView> TestInstallationAsync(Guid id, CancellationToken cancellationToken);
     Task<GitHubSyncResult> SynchronizeAsync(Guid id, CancellationToken cancellationToken);
+    Task<GitHubRecoveryResult> RetryRepositoryAsync(Guid installationId, long githubRepositoryId, CancellationToken cancellationToken);
+    Task<GitHubRecoveryResult> RetryRepositoriesAsync(Guid installationId, IReadOnlyList<long> githubRepositoryIds, CancellationToken cancellationToken);
+    Task<GitHubRecoveryResult> RetryStaleRepositoriesAsync(Guid installationId, CancellationToken cancellationToken);
+    Task<GitHubSyncStatusView?> GetSyncStatusAsync(Guid installationId, CancellationToken cancellationToken);
     Task<IReadOnlyList<GitHubSyncRunView>> GetSyncRunsAsync(Guid installationId, int page, int pageSize, CancellationToken cancellationToken);
     Task<GitHubSyncRunView?> GetSyncRunAsync(Guid runId, CancellationToken cancellationToken);
     Task<GitHubSyncOperationPage?> GetSyncRunOperationsAsync(Guid runId, int page, int pageSize, string? category, CancellationToken cancellationToken);
@@ -30,6 +37,12 @@ public interface IGitHubApplicationService
     Task LinkRepositoryAsync(Guid localRepositoryId, long gitHubRepositoryId, bool remove, CancellationToken cancellationToken);
     Task<IReadOnlyList<GitHubJiraAssociation>> GetJiraAssociationsAsync(long gitHubRepositoryId, CancellationToken cancellationToken);
     Task SetJiraAssociationAsync(long gitHubRepositoryId, GitHubJiraLinkRequest request, CancellationToken cancellationToken);
+}
+
+public sealed class GitHubSyncConflictException() : Exception("Ya existe una sincronización activa para esta instalación.");
+public sealed class GitHubRateLimitActiveException(DateTimeOffset resetAtUtc) : Exception("GitHub mantiene un límite activo; reintenta después del restablecimiento indicado.")
+{
+    public DateTimeOffset ResetAtUtc { get; } = resetAtUtc;
 }
 
 public interface IGitHubPrivateKeyStore

@@ -12,7 +12,8 @@ public sealed class RepositoryRemote
 
 public enum GitHubConnectionState { NotTested, Connected, InvalidCredentials, InsufficientPermissions, Offline, RateLimited, Error }
 public enum GitHubAssociationState { Suggested, Confirmed, Dismissed }
-public enum GitHubSyncRunState { Running, Succeeded, PartialSuccess, Failed, Cancelled }
+public enum GitHubSyncRunState { Running, Succeeded, PartialSuccess, Failed, Cancelled, Interrupted }
+public enum GitHubSyncRunMode { Full, SelectedRepositories, StaleRepositories }
 public enum GitHubSyncErrorCategory { AuthenticationFailed, PermissionDenied, PrimaryRateLimit, SecondaryRateLimit, NotFoundOrInaccessible, EmptyRepository, ValidationError, RemoteServiceError, NetworkError, Timeout, Cancelled, PersistenceError, Unknown }
 
 public sealed class GitHubInstallation
@@ -43,6 +44,7 @@ public sealed class GitHubRepository
     public bool IsPrivate { get; set; }
     public DateTimeOffset? RemoteUpdatedAtUtc { get; set; }
     public DateTimeOffset SyncedAtUtc { get; set; }
+    public DateTimeOffset? LastSuccessfulSyncAtUtc { get; set; }
     public DateTimeOffset? LastErrorAtUtc { get; set; }
     public string? LastError { get; set; }
     public ICollection<RepositoryGitHubLink> LocalLinks { get; set; } = new List<RepositoryGitHubLink>();
@@ -84,6 +86,8 @@ public sealed class GitHubSyncRun
     public Guid InstallationId { get; set; }
     public GitHubInstallation? Installation { get; set; }
     public required string CorrelationId { get; set; }
+    public GitHubSyncRunMode Mode { get; set; } = GitHubSyncRunMode.Full;
+    public string? TargetRepositoryIdsJson { get; set; }
     public DateTimeOffset StartedAtUtc { get; set; }
     public DateTimeOffset? CompletedAtUtc { get; set; }
     public long? DurationMilliseconds { get; set; }

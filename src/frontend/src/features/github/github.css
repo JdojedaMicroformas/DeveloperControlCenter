@@ -14,6 +14,13 @@
 .gh-actions button, .gh-link-row button, .gh-jira-row button, .gh-form button { border: 1px solid #414154; border-radius: 8px; background: #242435; color: #eeeeF7; padding: 7px 10px; font-size: 12px; cursor: pointer; }
 .github-page button:disabled { cursor: not-allowed; opacity: .5; }
 .gh-actions .danger-link { margin-left: auto; color: #e58d9b; }
+.gh-sync-status { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 10px; }
+.gh-sync-status span { padding: 5px 8px; border: 1px solid #343447; border-radius: 7px; color: #a5a5b5; font-size: 10px; }
+.gh-sync-status b { color: #d5d4e2; font-weight: 650; }
+.gh-retry-select { display: flex !important; grid-auto-flow: column; justify-content: start; align-items: center; gap: 6px !important; color: #f3c97e; font-size: 10px; }
+.gh-retry-select input { accent-color: #918af2; }
+.gh-repo-head > button, .gh-repository-list .panel-heading > button { border: 1px solid #625bc7; border-radius: 7px; background: #292746; color: #d7d3ff; padding: 7px 9px; cursor: pointer; font-size: 11px; }
+.gh-repo-head > button:disabled, .gh-repository-list .panel-heading > button:disabled { opacity: .5; cursor: not-allowed; }
 .gh-error { margin: 11px 0 4px; color: #f2a1a9; font-size: 12px; }
 .gh-form { display: grid; gap: 12px; margin-top: 20px; padding-top: 20px; border-top: 1px solid #343444; }
 .gh-form h3 { margin: 0; font-size: 15px; }

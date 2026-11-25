@@ -1,3 +1,4 @@
+using DeveloperControlCenter.Domain;
 using DeveloperControlCenter.Infrastructure.Persistence;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
@@ -9,7 +10,9 @@ public sealed class DatabaseMigrationHostedService(
     SqliteDatabaseLocation location,
     ILogger<DatabaseMigrationHostedService> logger,
     ISqliteStartupFaultInjector faultInjector,
-    HostReadiness readiness) : IHostedLifecycleService, IDisposable
+    HostReadiness readiness,
+    IDbContextFactory<ControlCenterDbContext> contextFactory,
+    TimeProvider timeProvider) : IHostedLifecycleService, IDisposable
 {
     private SqliteDatabaseLock? _databaseLock;
 
@@ -31,7 +34,7 @@ public sealed class DatabaseMigrationHostedService(
             readiness.MarkDatabaseLockReleased();
             readiness.MarkFailed();
             logger.LogError("SQLite startup stopped at stage {Stage}; failure type {FailureType}. Sensitive details were omitted.", stage, exception.GetType().Name);
-            throw new InvalidOperationException($"SQLite startup stopped safely at stage {stage}. The active database was not automatically restored.");
+            throw new InvalidOperationException($"SQLite startup stopped safely at stage {stage}. The active database was not automatically restored.", exception);
         }
     }
 
@@ -43,6 +46,7 @@ public sealed class DatabaseMigrationHostedService(
         try
         {
             await InitializeSafelyAsync(cancellationToken, value => stage = value);
+            await MarkInterruptedGitHubRunsAsync(cancellationToken);
             readiness.MarkReady();
         }
         catch (Exception exception)
@@ -54,6 +58,32 @@ public sealed class DatabaseMigrationHostedService(
             logger.LogError("SQLite startup stopped at stage {Stage}; failure type {FailureType}. Sensitive details were omitted.", stage, exception.GetType().Name);
             throw new InvalidOperationException($"SQLite startup stopped safely at stage {stage}. The active database was not automatically restored.");
         }
+    }
+
+    private async Task MarkInterruptedGitHubRunsAsync(CancellationToken cancellationToken)
+    {
+        await using var database = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var interruptedRuns = await database.GitHubSyncRuns.Where(run => run.State == GitHubSyncRunState.Running).ToListAsync(cancellationToken);
+        if (interruptedRuns.Count == 0) return;
+        var now = timeProvider.GetUtcNow();
+        foreach (var run in interruptedRuns)
+        {
+            run.State = GitHubSyncRunState.Interrupted;
+            run.CompletedAtUtc = now;
+            run.DurationMilliseconds = Math.Max(0, (long)(now - run.StartedAtUtc).TotalMilliseconds);
+            run.SafeMessage = "La aplicación se cerró antes de completar esta sincronización; revisa qué repositorios siguen stale.";
+
+            var repositories = database.GitHubRepositories.Where(repository => repository.InstallationId == run.InstallationId);
+            if (run.Mode != GitHubSyncRunMode.Full && run.TargetRepositoryIdsJson is not null)
+            {
+                var ids = System.Text.Json.JsonSerializer.Deserialize<long[]>(run.TargetRepositoryIdsJson) ?? [];
+                repositories = repositories.Where(repository => ids.Contains(repository.GitHubId));
+            }
+            await repositories.ExecuteUpdateAsync(update => update.SetProperty(repository => repository.LastError, run.SafeMessage).SetProperty(repository => repository.LastErrorAtUtc, now), cancellationToken);
+            var repositoryIds = await repositories.Select(repository => repository.GitHubId).ToArrayAsync(cancellationToken);
+            await database.GitHubItems.Where(item => repositoryIds.Contains(item.GitHubRepositoryId)).ExecuteUpdateAsync(update => update.SetProperty(item => item.IsStale, true), cancellationToken);
+        }
+        await database.SaveChangesAsync(cancellationToken);
     }
 
     public Task StoppingAsync(CancellationToken cancellationToken) => Task.CompletedTask;

@@ -273,8 +273,10 @@ public sealed class ControlCenterDbContext(DbContextOptions<ControlCenterDbConte
             entity.HasKey(x => x.Id);
             entity.Property(x => x.CorrelationId).HasMaxLength(64).IsRequired();
             entity.Property(x => x.SafeMessage).HasMaxLength(500);
+            entity.Property(x => x.TargetRepositoryIdsJson).HasMaxLength(8192);
             entity.Property(x => x.StartedAtUtc).HasConversion(value => value.ToUnixTimeMilliseconds(), value => DateTimeOffset.FromUnixTimeMilliseconds(value)).HasColumnType("INTEGER");
             entity.HasIndex(x => new { x.InstallationId, x.StartedAtUtc });
+            entity.HasIndex(x => x.InstallationId).IsUnique().HasFilter("\"State\" = 0");
             entity.HasOne(x => x.Installation).WithMany().HasForeignKey(x => x.InstallationId).OnDelete(DeleteBehavior.Cascade);
         });
         modelBuilder.Entity<GitHubSyncOperationResult>(entity =>

@@ -953,6 +953,9 @@ namespace DeveloperControlCenter.Infrastructure.Persistence.Migrations
                     b.Property<DateTimeOffset?>("LastErrorAtUtc")
                         .HasColumnType("TEXT");
 
+                    b.Property<DateTimeOffset?>("LastSuccessfulSyncAtUtc")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasMaxLength(200)
@@ -1079,6 +1082,9 @@ namespace DeveloperControlCenter.Infrastructure.Persistence.Migrations
                     b.Property<int>("ItemsProcessed")
                         .HasColumnType("INTEGER");
 
+                    b.Property<int>("Mode")
+                        .HasColumnType("INTEGER");
+
                     b.Property<int>("RepositoriesDiscovered")
                         .HasColumnType("INTEGER");
 
@@ -1098,7 +1104,15 @@ namespace DeveloperControlCenter.Infrastructure.Persistence.Migrations
                     b.Property<int>("State")
                         .HasColumnType("INTEGER");
 
+                    b.Property<string>("TargetRepositoryIdsJson")
+                        .HasMaxLength(8192)
+                        .HasColumnType("TEXT");
+
                     b.HasKey("Id");
+
+                    b.HasIndex("InstallationId")
+                        .IsUnique()
+                        .HasFilter("\"State\" = 0");
 
                     b.HasIndex("InstallationId", "StartedAtUtc");
 

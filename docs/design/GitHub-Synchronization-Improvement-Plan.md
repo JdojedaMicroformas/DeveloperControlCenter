@@ -12,13 +12,13 @@ Principios: estado de autenticación separado del resultado de sync; cache nunca
 |---|---|---|
 | GitHub App/secretos | App JWT e installation token en memoria; clave protegida fuera de SQLite; datos consultan `api.github.com` por HTTPS | No cambiar en esta iniciativa; revisar solo compatibilidad al modificar retry/token refresh |
 | Paginación | Link-header, límite 20 páginas por endpoint | Sin páginas/cursor persistidos; carga de páginas extra aunque commits/PR se truncan a 100 |
-| Cache e idempotencia | Upsert con clave única, guardar por repo, marcar error/items stale, conservar asociaciones | Lookup individual por item; sin historial de intento ni detalle para UI |
-| Estado | Connected/Error/etc. y dos timestamps agregados | Estado de conexión confundido con estado de sync; sin PartialSuccess, Cancelled, NotApplicable |
+| Cache e idempotencia | Upsert con clave única, guardar por repo, marcar error/items stale, conservar asociaciones; éxito por repositorio separado | Lookup individual por item; optimización del N+1 pendiente |
+| Estado | `GitHubConnectionState` separado de `GitHubSyncRunState`; estado global y selective derivado del historial | `NotApplicable` no se usa; optimización futura según selección monitoreada |
 | Reintentos | 3 intentos solo 403/429 de rate-limit, espera acotada | No retry selectivo de 5xx/timeouts/red; sin jitter, cabecera de retry no se conserva completa |
-| Selección | Sync toma todos los repos del installation | Sin monitoreo/pausa por repo ni sync dirigido |
-| Concurrencia | Secuencial dentro de la ejecución | Sin single-flight; dos POST pueden competir |
-| Progreso/cancelación | CT propagado en backend | UI sin progreso y cancelación; sin run identificable después de respuesta |
-| Observabilidad | Error público genérico y timestamps simples | Sin operación, status category/code, elapsed, attempts, run history |
+| Selección | Full sync y reintentos dirigidos a IDs validados (selección, stale o uno) | Sin selección monitoreada persistente |
+| Concurrencia | Secuencial por repositorio y un run activo por instalación, respaldado por índice SQLite único | No hay paralelismo ni cancelación desde una acción independiente |
+| Progreso/cancelación | Run consultable; cancellation token marca `Cancelled`; al reiniciar, run abierto pasa a `Interrupted` | El endpoint HTTP espera hasta completar; no hay stream de progreso |
+| Observabilidad | Ejecuciones por modo, resultado parcial/total, fechas globales y por repo, stale y diagnóstico de A.10 | Retención y optimización del N+1 pendientes |
 | Permisos | No se exponen permisos efectivos | Falta lectura segura de metadatos de permiso para explicar un 403; jamás inferirlos desde ausencia de datos |
 
 ## Modelo de ejecución propuesto
@@ -78,17 +78,23 @@ Evaluar el status junto con endpoint y headers; persistir una categoría control
 
 **Objetivo:** permitir reintentar stale sin otro recorrido masivo y prevenir sync concurrente para la misma instalación.
 
-**Archivos/capas:** Application contratos/casos de uso; Infrastructure `GitHubApplicationService`, política HTTP/remota y persistence; API para iniciar/reintentar/consultar/cancelar run; React GitHub; pruebas de servicio, API y HTTP simulado.
+**Archivos/capas:** Application contratos/casos de uso; Infrastructure `GitHubApplicationService`, persistencia y migración; API para full/selective/stale retry y status; React GitHub; pruebas de servicio, API y HTTP simulado.
 
-**Dominio:** target de sync por instalación/repositorio y estados Cancelled/Partial. **API:** start run con selection, get progress, cancel, retry fallidos. **SQLite:** run/result append-only e índice de estado. **UI:** progreso y acciones de retry/cancel.
+**Dominio:** modos de ejecución y snapshot de IDs objetivo; estados `Cancelled`/`Interrupted`/`PartialSuccess`; fecha de último éxito por repositorio. **API:** start sync y recovery con selección validada; consultar estado/progreso y diagnósticos existentes. **SQLite:** run/result, índice parcial único de ejecución activa. **UI:** estado separado conexión/sync y acciones confirmadas de retry individual, selección y stale. La cancelación usa el `CancellationToken` de la petición; no hay endpoint cancel independiente.
 
-**Pruebas:** single-flight por instalación; otra instalación puede correr separada sujeto a rate; cancellation; Retry-After largo y corto; 5xx/timeouts, token refresh de una vez; error local; reintento solo fallidos; datos exitosos y asociaciones preservadas.
+**Pruebas:** single-flight y 409 por instalación; cancelación HTTP; reinicio y `Interrupted`; recuperación exitosa/parcial/fallida; rate limit activo antes de enviar requests; 276 repositorios y ocho stale con reintento solo de objetivos; IDs duplicados y cruzados; fechas globales/por repo; migración desde 14/15. El retry HTTP y token refresh no cambian en este incremento.
 
-**Riesgos:** token compartido en fábrica (race de renovación); progreso y cancellation deben ser seguros al cerrar host; espera no debe bloquear thread.
+**Riesgos:** el endpoint espera sin stream de progreso; el cierre cancela el request si el host se detiene; las políticas de retry automáticas permanecen las de A.10.
 
-**Aceptación:** una ejecución activa por instalación; cancelación local observable; reintento no vuelve a consultar repositorios sanos si el usuario selecciona solo fallidos; estado stale se resuelve solo tras éxito.
+**Aceptación:** una ejecución activa por instalación; recuperación limitada a objetivos tras validación compartida de acceso; no avanza éxito global; estado stale se resuelve solo tras éxito; caché e historial previo conservados.
 
 **Dependencias:** A.10.
+
+**Estado de implementación REL-02A.11:** implementado en la rama de certificación. Se agregaron `Full`, `SelectedRepositories` y `StaleRepositories`; `Interrupted`; snapshot de IDs objetivo; `LastSuccessfulSyncAtUtc` por repositorio; estado API independiente; reintento individual/selección/stale; límite de 300 IDs y deduplicación; validación de instalación; preflight HTTP 429 ante reset futuro; e índice único filtrado que permite un solo `Running` por instalación. La migración reconcilia runs previos `Running` como `Interrupted` y marca stale únicamente su ámbito. Los resultados globales y sus fechas no avanzan durante la recuperación selectiva.
+
+La recuperación consulta una vez el listado autorizado de instalación para validar autenticación/pertenencia y después ejecuta operaciones de actividad solo para los objetivos seleccionados. No hay retry HTTP nuevo ni ejecución paralela. El retry de stale sobre más de 300 repositorios se rechaza para requerir selección explícita.
+
+**Verificación requerida:** integración HTTP simulada con SQLite temporal; escenarios 276/8, recuperación selectiva, parcial y fallida, cross-installation, duplicados, rate limit, concurrencia, reinicio e integridad desde los esquemas de 14 y 15 migraciones. Consultar `docs/verification/REL-02A.11-github-selective-recovery.md` para evidencia final.
 
 ### INC-REL-02A.12 — Selección monitoreada y costo controlado (prioridad 3)
 

@@ -33,7 +33,41 @@ public static class GitHubEndpoints
         {
             try { return Results.Ok(await service.SynchronizeAsync(id, ct)); }
             catch (KeyNotFoundException) { return Results.NotFound(); }
+            catch (GitHubSyncConflictException ex) { return Results.Conflict(new { message = ex.Message }); }
+            catch (GitHubRateLimitActiveException ex) { return Results.Problem(ex.Message, statusCode: 429, extensions: new Dictionary<string, object?> { ["resetAtUtc"] = ex.ResetAtUtc }); }
             catch (GitHubRemoteException ex) { return Error(ex); }
+        });
+        github.MapPost("/installations/{id:guid}/repositories/{githubRepositoryId:long}/retry", async (Guid id, long githubRepositoryId, IGitHubApplicationService service, CancellationToken ct) =>
+        {
+            try { return Results.Ok(await service.RetryRepositoryAsync(id, githubRepositoryId, ct)); }
+            catch (KeyNotFoundException) { return Results.NotFound(); }
+            catch (ArgumentException ex) { return Results.BadRequest(new { message = ex.Message }); }
+            catch (GitHubSyncConflictException ex) { return Results.Conflict(new { message = ex.Message }); }
+            catch (GitHubRateLimitActiveException ex) { return Results.Problem(ex.Message, statusCode: 429, extensions: new Dictionary<string, object?> { ["resetAtUtc"] = ex.ResetAtUtc }); }
+            catch (GitHubRemoteException ex) { return Error(ex); }
+        });
+        github.MapPost("/installations/{id:guid}/repositories/retry", async (Guid id, GitHubRecoveryRequest request, IGitHubApplicationService service, CancellationToken ct) =>
+        {
+            try { return Results.Ok(await service.RetryRepositoriesAsync(id, request.GitHubRepositoryIds, ct)); }
+            catch (KeyNotFoundException) { return Results.NotFound(); }
+            catch (ArgumentException ex) { return Results.BadRequest(new { message = ex.Message }); }
+            catch (GitHubSyncConflictException ex) { return Results.Conflict(new { message = ex.Message }); }
+            catch (GitHubRateLimitActiveException ex) { return Results.Problem(ex.Message, statusCode: 429, extensions: new Dictionary<string, object?> { ["resetAtUtc"] = ex.ResetAtUtc }); }
+            catch (GitHubRemoteException ex) { return Error(ex); }
+        });
+        github.MapPost("/installations/{id:guid}/retry-stale", async (Guid id, IGitHubApplicationService service, CancellationToken ct) =>
+        {
+            try { return Results.Ok(await service.RetryStaleRepositoriesAsync(id, ct)); }
+            catch (KeyNotFoundException) { return Results.NotFound(); }
+            catch (ArgumentException ex) { return Results.BadRequest(new { message = ex.Message }); }
+            catch (GitHubSyncConflictException ex) { return Results.Conflict(new { message = ex.Message }); }
+            catch (GitHubRateLimitActiveException ex) { return Results.Problem(ex.Message, statusCode: 429, extensions: new Dictionary<string, object?> { ["resetAtUtc"] = ex.ResetAtUtc }); }
+            catch (GitHubRemoteException ex) { return Error(ex); }
+        });
+        github.MapGet("/installations/{id:guid}/sync-status", async (Guid id, IGitHubApplicationService service, CancellationToken ct) =>
+        {
+            var status = await service.GetSyncStatusAsync(id, ct);
+            return status is null ? Results.NotFound() : Results.Ok(status);
         });
         github.MapGet("/installations/{id:guid}/sync-runs", async (Guid id, int? page, int? pageSize, IGitHubApplicationService service, CancellationToken ct) =>
             Results.Ok(await service.GetSyncRunsAsync(id, page ?? 1, pageSize ?? 20, ct)));
@@ -52,8 +86,8 @@ public static class GitHubEndpoints
             var operations = await service.GetSyncRunOperationsAsync(runId, page ?? 1, pageSize ?? 50, category, ct);
             return operations is null ? Results.NotFound() : Results.Ok(operations);
         });
-        github.MapGet("/repositories", async (string? search, Guid? localRepositoryId, GitHubItemKind? kind, IGitHubApplicationService service, CancellationToken ct, bool includeStale = true) =>
-            Results.Ok(await service.GetRepositoriesAsync(new GitHubRepositoryFilter(search, localRepositoryId, kind, includeStale), ct)));
+        github.MapGet("/repositories", async (string? search, Guid? localRepositoryId, GitHubItemKind? kind, Guid? installationId, IGitHubApplicationService service, CancellationToken ct, bool includeStale = true) =>
+            Results.Ok(await service.GetRepositoriesAsync(new GitHubRepositoryFilter(search, localRepositoryId, kind, includeStale, installationId), ct)));
         github.MapPut("/repositories/{githubId:long}/local-links/{localRepositoryId:guid}", async (long githubId, Guid localRepositoryId, bool remove, IGitHubApplicationService service, CancellationToken ct) =>
         {
             try { await service.LinkRepositoryAsync(localRepositoryId, githubId, remove, ct); return Results.NoContent(); }

@@ -184,6 +184,12 @@ public sealed class GitHubSyncJobQueue : BackgroundService
             return true;
         }
         if (job.State != GitHubSyncJobState.Running) return false;
+        // The run may already be durably terminal while this queue row is still being
+        // finalized. In that case cancellation is too late and must not be acknowledged.
+        if (job.StartedAtUtc is { } startedAt && await database.GitHubSyncRuns.AnyAsync(run =>
+                run.InstallationId == job.InstallationId && run.StartedAtUtc >= startedAt &&
+                run.State != GitHubSyncRunState.Running, cancellationToken))
+            return false;
         var updated = await database.GitHubSyncJobs.Where(item => item.Id == id && item.State == GitHubSyncJobState.Running)
             .ExecuteUpdateAsync(update => update.SetProperty(item => item.State, GitHubSyncJobState.CancelRequested)
                 .SetProperty(item => item.CancellationRequestedAtUtc, now)

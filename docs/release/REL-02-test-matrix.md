@@ -88,6 +88,27 @@ Dictamen acumulado de REL-02A.13.2: **PARCIAL** hasta completar pruebas de crash
 
 Prueba focal `WorkerProcessTerminationAtDurableBoundaryRecoversWithoutAutomaticRetry`: 6/6; build Release: aprobado, 0 warnings/errors. Dictamen A.13.2A: **PARCIAL**, porque la suite acumulada no concluyó en este runner. Ver `docs/verification/REL-02A.13.2A-github-worker-crash-recovery.md`.
 
+### REL-02A.13.2B — cancelación del worker (2026-11-25)
+
+| ID | Escenario | Estado | Evidencia |
+|---|---|---|---|
+| CANCEL-01 | Cancelar job Queued antes de lectura | APROBADO AUTOMATIZADO | Barrera del worker; terminal Cancelled y cero solicitudes remotas. |
+| CANCEL-02 | Cancelar adquisición de credencial | APROBADO AUTOMATIZADO | FakeKeyStore bloqueable; cancelación propagada y cero solicitudes remotas. |
+| CANCEL-03 | Cancelar espera del semáforo HTTP | APROBADO AUTOMATIZADO | Permiso global reutilizable por llamada posterior. |
+| CANCEL-04 | Cancelar solicitud HTTP | APROBADO AUTOMATIZADO | Un único intento; se libera permiso. |
+| CANCEL-05 | Cancelar lectura del cuerpo HTTP | APROBADO AUTOMATIZADO | Contenido simulado bloqueado; llamada posterior termina correctamente. |
+| CANCEL-06 | Cancelar paginación | APROBADO EN CLIENTE | No se solicita página posterior a la cancelación; caché no conectada a esta barrera. |
+| CANCEL-07 | Cancelar backoff | APROBADO AUTOMATIZADO | Timer virtual; no hay reintento adicional. |
+| CANCEL-08 | Cancelar espera rate limit | APROBADO AUTOMATIZADO | 429 simulado y timer virtual; no hay solicitud posterior. |
+| CANCEL-09 | Cancelar espera del escritor SQLite | NO VERIFICADO | No se ejerció contención real del escritor coordinado. |
+| CANCEL-10 | Cancelar dentro de transacción SQLite | NO VERIFICADO | Pruebas crash existentes son abruptas; intento de shutdown transaccional no alcanzó certificación de reinicio. |
+| CANCEL-11 | Cancelación tras procesamiento parcial | APROBADO AUTOMATIZADO | Test existente reejecutado; caché previa stale y run Cancelled. |
+| CANCEL-12 | Apagado ordenado durante sync | NO VERIFICADO | Exploración aislada con errores de ciclo de vida/reinicio; launcher visual no evaluado en esta actividad. |
+| CANCEL-13 | Carrera cancelación/finalización | APROBADO TRAS CORRECCIÓN | Cancelación tardía después del run terminal responde HTTP 409; job conserva Succeeded. |
+| Ejecución focal | Pruebas seleccionadas | APROBADO | 10/10; nueve nuevas y una reutilizada; no se ejecutó suite completa ni benchmark. |
+
+Dictamen A.13.2B: **PARCIAL** hasta validar CANCEL-09, CANCEL-10 y CANCEL-12. Ver `docs/verification/REL-02A.13.2B-github-cancellation-certification.md`.
+
 ## Resultados REL-02A.5 — 2026-11-24
 
 Estos resultados describen la única instalación configurada y autorizada en la base Personal. No se publican nombres, propietarios ni IDs de repositorio.

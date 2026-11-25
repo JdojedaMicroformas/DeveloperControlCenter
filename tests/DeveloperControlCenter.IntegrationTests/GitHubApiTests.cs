@@ -478,6 +478,18 @@ public sealed class GitHubApiTests
         }
     }
 
+    private sealed class AsyncGitHubTestBarrier(GitHubSyncJobTestPoint target) : IGitHubSyncJobTestHook
+    {
+        public TaskCompletionSource Reached { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public async Task ReachAsync(GitHubSyncJobTestPoint point, Guid jobId, CancellationToken cancellationToken)
+        {
+            if (point != target) return;
+            Reached.TrySetResult();
+            await Release.Task.WaitAsync(cancellationToken);
+        }
+    }
+
     private sealed class FileSqliteTransactionCrashBarrier(string signalPath) : DbCommandInterceptor
     {
         public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command, CommandEventData eventData,
@@ -966,6 +978,109 @@ public sealed class GitHubApiTests
     }
 
     [Fact]
+    public async Task QueuedJobCanBeCancelledBeforeWorkerReadWithoutRemoteRequests()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"dcc-github-cancel-queued-{Guid.NewGuid():N}"); Directory.CreateDirectory(directory);
+        var remote = new FakeRemote();
+        var barrier = new AsyncGitHubTestBarrier(GitHubSyncJobTestPoint.WorkerReadyBeforeRead);
+        try
+        {
+            using var factory = new GitHubApiFactory(Path.Combine(directory, "api.db"), remote, testHook: barrier);
+            using var client = factory.CreateClient();
+            using var rsa = RSA.Create(2048);
+            var installationId = await CreateInstallationAsync(client, rsa);
+            await barrier.Reached.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            using var accepted = await client.PostAsJsonAsync($"/api/github/installations/{installationId}/sync-jobs/full", new { });
+            Assert.Equal(HttpStatusCode.Accepted, accepted.StatusCode);
+            using var job = System.Text.Json.JsonDocument.Parse(await accepted.Content.ReadAsStringAsync());
+            var id = job.RootElement.GetProperty("jobId").GetGuid();
+            using var cancelled = await client.PostAsync($"/api/github/sync-jobs/{id}/cancel", null);
+            Assert.Equal(HttpStatusCode.NoContent, cancelled.StatusCode);
+            barrier.Release.TrySetResult();
+            var final = await WaitForJobAsync(client, id);
+            Assert.Equal("Cancelled", final);
+            Assert.Equal(0, remote.RequestCount);
+        }
+        finally { barrier.Release.TrySetResult(); Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); if (Directory.Exists(directory)) Directory.Delete(directory, true); }
+    }
+
+    [Fact]
+    public async Task CancellationDuringCredentialReadIsPropagatedWithoutRemoteRequest()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"dcc-github-cancel-credential-{Guid.NewGuid():N}"); Directory.CreateDirectory(directory);
+        var remote = new FakeRemote();
+        var keyStore = new FakeKeyStore { BlockReads = true };
+        try
+        {
+            using var factory = new GitHubApiFactory(Path.Combine(directory, "api.db"), remote, keyStore: keyStore);
+            using var client = factory.CreateClient();
+            using var rsa = RSA.Create(2048);
+            var installationId = await CreateInstallationAsync(client, rsa);
+            using var accepted = await client.PostAsJsonAsync($"/api/github/installations/{installationId}/sync-jobs/full", new { });
+            using var job = System.Text.Json.JsonDocument.Parse(await accepted.Content.ReadAsStringAsync());
+            var id = job.RootElement.GetProperty("jobId").GetGuid();
+            await keyStore.ReadEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            using var cancelled = await client.PostAsync($"/api/github/sync-jobs/{id}/cancel", null);
+            Assert.Equal(HttpStatusCode.NoContent, cancelled.StatusCode);
+            keyStore.ReadRelease.TrySetResult();
+            Assert.Equal("Cancelled", await WaitForJobAsync(client, id));
+            Assert.Equal(0, remote.RequestCount);
+        }
+        finally { keyStore.ReadRelease.TrySetResult(); Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); if (Directory.Exists(directory)) Directory.Delete(directory, true); }
+    }
+
+    [Fact]
+    public async Task CancellationRacingWithTerminalPersistenceProducesOneCoherentTerminalState()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"dcc-github-cancel-race-{Guid.NewGuid():N}"); Directory.CreateDirectory(directory);
+        var remote = new FakeRemote();
+        var barrier = new AsyncGitHubTestBarrier(GitHubSyncJobTestPoint.ResultsPersistedBeforeTerminalJobUpdate);
+        try
+        {
+            using var factory = new GitHubApiFactory(Path.Combine(directory, "api.db"), remote, testHook: barrier);
+            using var client = factory.CreateClient();
+            using var rsa = RSA.Create(2048);
+            var installationId = await CreateInstallationAsync(client, rsa);
+            using var accepted = await client.PostAsJsonAsync($"/api/github/installations/{installationId}/sync-jobs/full", new { });
+            using var job = System.Text.Json.JsonDocument.Parse(await accepted.Content.ReadAsStringAsync());
+            var id = job.RootElement.GetProperty("jobId").GetGuid();
+            await barrier.Reached.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            using var cancelled = await client.PostAsync($"/api/github/sync-jobs/{id}/cancel", null);
+            Assert.Equal(HttpStatusCode.Conflict, cancelled.StatusCode);
+            barrier.Release.TrySetResult();
+            var final = await WaitForJobAsync(client, id);
+            Assert.Equal("Succeeded", final);
+            await using var db = await factory.Services.GetRequiredService<IDbContextFactory<ControlCenterDbContext>>().CreateDbContextAsync();
+            var stored = await db.GitHubSyncJobs.SingleAsync(item => item.Id == id);
+            Assert.Equal(final, stored.State.ToString());
+            Assert.NotNull(stored.CompletedAtUtc);
+            Assert.False(await db.GitHubSyncJobs.AnyAsync(item => item.Id == id && new[] { GitHubSyncJobState.Queued, GitHubSyncJobState.Running, GitHubSyncJobState.CancelRequested }.Contains(item.State)));
+        }
+        finally { barrier.Release.TrySetResult(); Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); if (Directory.Exists(directory)) Directory.Delete(directory, true); }
+    }
+
+    private static async Task<Guid> CreateInstallationAsync(HttpClient client, RSA rsa)
+    {
+        using var created = await client.PostAsJsonAsync("/api/github/installations", new GitHubInstallationInput("Cancel test", 1, Random.Shared.Next(100, 100_000), rsa.ExportRSAPrivateKeyPem()));
+        created.EnsureSuccessStatusCode();
+        using var json = System.Text.Json.JsonDocument.Parse(await created.Content.ReadAsStringAsync());
+        return json.RootElement.GetProperty("id").GetGuid();
+    }
+
+    private static async Task<string> WaitForJobAsync(HttpClient client, Guid id)
+    {
+        var deadline = DateTimeOffset.UtcNow.AddSeconds(10);
+        while (DateTimeOffset.UtcNow < deadline)
+        {
+            using var status = System.Text.Json.JsonDocument.Parse(await (await client.GetAsync($"/api/github/sync-jobs/{id}")).Content.ReadAsStringAsync());
+            var state = status.RootElement.GetProperty("job").GetProperty("state").GetString()!;
+            if (state is "Succeeded" or "PartialSuccess" or "Failed" or "Cancelled" or "Interrupted") return state;
+            await Task.Delay(20);
+        }
+        throw new TimeoutException($"GitHub sync job {id} did not reach a terminal state.");
+    }
+
+    [Fact]
     public async Task InstallationSyncPersistsOfflineCacheAndNeverReturnsPrivateKey()
     {
         var directory = Path.Combine(Path.GetTempPath(), $"dcc-github-api-{Guid.NewGuid():N}"); Directory.CreateDirectory(directory);
@@ -1056,8 +1171,15 @@ public sealed class GitHubApiTests
     private sealed class FakeKeyStore : IGitHubPrivateKeyStore
     {
         private readonly Dictionary<Guid, string> _keys = [];
+        public bool BlockReads { get; init; }
+        public TaskCompletionSource ReadEntered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource ReadRelease { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public Task StoreAsync(Guid installationId, string privateKeyPem, CancellationToken cancellationToken) { _keys[installationId] = privateKeyPem; return Task.CompletedTask; }
-        public Task<string?> ReadAsync(Guid installationId, CancellationToken cancellationToken) => Task.FromResult(_keys.GetValueOrDefault(installationId));
+        public async Task<string?> ReadAsync(Guid installationId, CancellationToken cancellationToken)
+        {
+            if (BlockReads) { ReadEntered.TrySetResult(); await ReadRelease.Task.WaitAsync(cancellationToken); }
+            return _keys.GetValueOrDefault(installationId);
+        }
         public Task DeleteAsync(Guid installationId, CancellationToken cancellationToken) { _keys.Remove(installationId); return Task.CompletedTask; }
     }
 

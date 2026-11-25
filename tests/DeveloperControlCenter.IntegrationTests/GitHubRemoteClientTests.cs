@@ -257,6 +257,110 @@ public sealed class GitHubRemoteClientTests
         Assert.Equal(2, withMultipleReviews.Count(item => item.Kind == GitHubItemKind.Review));
     }
 
+    [Fact]
+    public async Task CancellationWhileWaitingForSharedHttpGateDoesNotConsumePermit()
+    {
+        using var rsa = RSA.Create(2048);
+        var handler = new CancellationBarrierHandler(blockFirstRepositoryRequest: true);
+        var factory = new GitHubRemoteClientFactory(new TestClock(DateTimeOffset.UtcNow), new HandlerFactory(handler), 1);
+        var first = factory.Create(1234, 5678, rsa.ExportRSAPrivateKeyPem());
+        var second = factory.Create(1234, 5679, rsa.ExportRSAPrivateKeyPem());
+        var firstTask = first.GetInstallationRepositoriesAsync(CancellationToken.None);
+        await handler.Blocked.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        using var cancellation = new CancellationTokenSource();
+        var waitingTask = second.GetInstallationRepositoriesAsync(cancellation.Token);
+        cancellation.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waitingTask);
+        handler.Release.TrySetResult();
+        Assert.Empty(await firstTask.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.Empty(await second.GetInstallationRepositoriesAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(5)));
+    }
+
+    [Fact]
+    public async Task CancellationDuringHttpRequestDoesNotRetryAndReleasesPermit()
+    {
+        using var rsa = RSA.Create(2048);
+        var handler = new CancellationBarrierHandler(blockFirstRepositoryRequest: true);
+        var factory = new GitHubRemoteClientFactory(new TestClock(DateTimeOffset.UtcNow), new HandlerFactory(handler), 1);
+        var client = factory.Create(1234, 5678, rsa.ExportRSAPrivateKeyPem());
+        using var cancellation = new CancellationTokenSource();
+        var request = client.GetInstallationRepositoriesAsync(cancellation.Token);
+        await handler.Blocked.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        cancellation.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => request);
+        Assert.Equal(1, handler.RepositoryRequests);
+        handler.Release.TrySetResult();
+        Assert.Empty(await client.GetInstallationRepositoriesAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(5)));
+    }
+
+    [Fact]
+    public async Task CancellationDuringResponseBodyReadDisposesResponseAndReleasesPermit()
+    {
+        using var rsa = RSA.Create(2048);
+        var handler = new CancellationBarrierHandler(blockFirstRepositoryBody: true);
+        var factory = new GitHubRemoteClientFactory(new TestClock(DateTimeOffset.UtcNow), new HandlerFactory(handler), 1);
+        var client = factory.Create(1234, 5678, rsa.ExportRSAPrivateKeyPem());
+        using var cancellation = new CancellationTokenSource();
+        var request = client.GetInstallationRepositoriesAsync(cancellation.Token);
+        await handler.BodyBlocked.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        cancellation.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => request);
+        Assert.Equal(1, handler.RepositoryRequests);
+        handler.Release.TrySetResult();
+        Assert.Empty(await client.GetInstallationRepositoriesAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(5)));
+    }
+
+    [Fact]
+    public async Task CancellationBetweenPagesDoesNotRequestFurtherPages()
+    {
+        using var rsa = RSA.Create(2048);
+        var handler = new CancellationBarrierHandler(blockSecondPage: true);
+        var client = new GitHubRemoteClientFactory(new TestClock(DateTimeOffset.UtcNow), new HandlerFactory(handler)).Create(1234, 5678, rsa.ExportRSAPrivateKeyPem());
+        using var cancellation = new CancellationTokenSource();
+        var request = client.GetInstallationRepositoriesAsync(cancellation.Token);
+        await handler.SecondPageBlocked.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        cancellation.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => request);
+        Assert.Equal(2, handler.RepositoryRequests);
+        handler.Release.TrySetResult();
+    }
+
+    [Fact]
+    public async Task CancellationDuringRetryBackoffStopsBeforeAnotherHttpAttempt()
+    {
+        using var rsa = RSA.Create(2048);
+        var clock = new ControlledTimeProvider(DateTimeOffset.UtcNow);
+        var handler = new CancellationBarrierHandler(failFirstRepositoryRequest: true);
+        using var cancellation = new CancellationTokenSource();
+        var client = new GitHubRemoteClientFactory(clock, new HandlerFactory(handler)).Create(1234, 5678, rsa.ExportRSAPrivateKeyPem(), attempt =>
+        {
+            if (attempt.Result == "Retried") clock.FirstTimerCreated.TrySetResult();
+        });
+        var request = client.GetInstallationRepositoriesAsync(cancellation.Token);
+        await clock.FirstTimerCreated.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        cancellation.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => request);
+        Assert.Equal(1, handler.RepositoryRequests);
+    }
+
+    [Fact]
+    public async Task CancellationDuringRateLimitWaitStopsBeforeAnotherHttpAttempt()
+    {
+        using var rsa = RSA.Create(2048);
+        var clock = new ControlledTimeProvider(DateTimeOffset.UtcNow);
+        var handler = new CancellationBarrierHandler(rateLimitFirstRepositoryRequest: true);
+        using var cancellation = new CancellationTokenSource();
+        var client = new GitHubRemoteClientFactory(clock, new HandlerFactory(handler)).Create(1234, 5678, rsa.ExportRSAPrivateKeyPem(), attempt =>
+        {
+            if (attempt.ErrorCategory == GitHubSyncErrorCategory.PrimaryRateLimit) clock.FirstTimerCreated.TrySetResult();
+        });
+        var request = client.GetInstallationRepositoriesAsync(cancellation.Token);
+        await clock.FirstTimerCreated.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        cancellation.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => request);
+        Assert.Equal(1, handler.RepositoryRequests);
+    }
+
     private static byte[] DecodeBase64Url(string value) => Convert.FromBase64String(value.Replace('-', '+').Replace('_', '/') + new string('=', (4 - value.Length % 4) % 4));
 
     private sealed class TestClock(DateTimeOffset now) : TimeProvider
@@ -264,6 +368,88 @@ public sealed class GitHubRemoteClientTests
         private DateTimeOffset _now = now;
         public override DateTimeOffset GetUtcNow() => _now;
         public void Advance(TimeSpan delta) => _now += delta;
+    }
+
+    private sealed class ControlledTimeProvider(DateTimeOffset now) : TimeProvider
+    {
+        private readonly DateTimeOffset _now = now;
+        public TaskCompletionSource FirstTimerCreated { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public override DateTimeOffset GetUtcNow() => _now;
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            FirstTimerCreated.TrySetResult();
+            return new DeferredTimer(callback, state);
+        }
+    }
+
+    private sealed class DeferredTimer(TimerCallback callback, object? state) : ITimer
+    {
+        public bool Change(TimeSpan dueTime, TimeSpan period) => true;
+        public void Dispose() { }
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        public bool Fire() { callback(state); return true; }
+    }
+
+    private sealed class CancellationBarrierHandler(bool blockFirstRepositoryRequest = false, bool blockFirstRepositoryBody = false,
+        bool blockSecondPage = false, bool failFirstRepositoryRequest = false, bool rateLimitFirstRepositoryRequest = false) : HttpMessageHandler
+    {
+        private int _repositoryRequests;
+        private int _blockedRequestUsed;
+        public int RepositoryRequests => Volatile.Read(ref _repositoryRequests);
+        public TaskCompletionSource Blocked { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource BodyBlocked { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource SecondPageBlocked { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (request.RequestUri!.AbsolutePath.EndsWith("access_tokens", StringComparison.Ordinal))
+                return Json(HttpStatusCode.Created, "{\"token\":\"simulated\",\"expires_at\":\"2030-11-18T12:10:00Z\"}");
+
+            var count = Interlocked.Increment(ref _repositoryRequests);
+            if (blockFirstRepositoryRequest && count == 1 && Interlocked.Exchange(ref _blockedRequestUsed, 1) == 0)
+            {
+                Blocked.TrySetResult();
+                await Release.Task.WaitAsync(cancellationToken);
+            }
+            if (blockSecondPage && request.RequestUri.Query.Contains("page=2", StringComparison.Ordinal))
+            {
+                SecondPageBlocked.TrySetResult();
+                await Release.Task.WaitAsync(cancellationToken);
+            }
+            if (failFirstRepositoryRequest && count == 1) return Json(HttpStatusCode.InternalServerError, "{}");
+            if (rateLimitFirstRepositoryRequest && count == 1)
+            {
+                var response = Json((HttpStatusCode)429, "{\"message\":\"limited\"}");
+                response.Headers.Add("Retry-After", "120");
+                return response;
+            }
+            if (blockFirstRepositoryBody && count == 1)
+            {
+                var content = new CancellationAwareContent(BodyBlocked, Release);
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = content };
+            }
+            var page = request.RequestUri.Query.Contains("page=2", StringComparison.Ordinal);
+            var result = Json(HttpStatusCode.OK, page ? "{\"repositories\":[]}" : "{\"repositories\":[]} ");
+            if (!page && (blockSecondPage || failFirstRepositoryRequest || rateLimitFirstRepositoryRequest))
+                result.Headers.Add("Link", "<https://api.github.com/installation/repositories?per_page=100&page=2>; rel=\"next\"");
+            return result;
+        }
+
+        private static HttpResponseMessage Json(HttpStatusCode status, string body) => new(status) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
+    }
+
+    private sealed class CancellationAwareContent(TaskCompletionSource entered, TaskCompletionSource release) : HttpContent
+    {
+        protected override async Task SerializeToStreamAsync(Stream stream, System.Net.TransportContext? context) => await WriteAsync(stream, CancellationToken.None);
+        protected override async Task SerializeToStreamAsync(Stream stream, System.Net.TransportContext? context, CancellationToken cancellationToken) => await WriteAsync(stream, cancellationToken);
+        private async Task WriteAsync(Stream stream, CancellationToken cancellationToken)
+        {
+            entered.TrySetResult();
+            await release.Task.WaitAsync(cancellationToken);
+            await stream.WriteAsync(Encoding.UTF8.GetBytes("{\"repositories\":[]}"), cancellationToken);
+        }
+        protected override bool TryComputeLength(out long length) { length = -1; return false; }
     }
 
     private sealed class HandlerFactory(HttpMessageHandler handler) : IGitHubHttpClientFactory

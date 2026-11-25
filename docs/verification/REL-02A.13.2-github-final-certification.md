@@ -65,19 +65,21 @@ El escenario debe repetirse en PowerShell normal, primero con las pruebas indivi
 
 | Ventana | Estado | Resultado/evidencia |
 |---|---|---|
-| 1. Trabajo Queued antes de iniciar | NO VERIFICADO en A.13.2 | Se probó recuperación de un Queued sintético anteriormente, pero no la cancelación explícita de una cola en esta sesión. |
-| 2. Adquisición de credenciales | NO VERIFICADO | No hay prueba de cancelación en ese punto. |
-| 3. Espera del semáforo HTTP | NO VERIFICADO | No hay prueba de cancelación en esa barrera. |
-| 4. Solicitud HTTP | NO VERIFICADO | No hay prueba de cancelación en esa barrera. |
-| 5. Lectura del cuerpo HTTP | NO VERIFICADO | El límite HTTP se ha probado, pero no esta ventana de cancelación. |
-| 6. Paginación | NO VERIFICADO | No hay prueba de cancelación durante paginación. |
-| 7. Backoff | NO VERIFICADO | No hay prueba determinista de cancelación durante backoff. |
-| 8. Espera por rate limit | NO VERIFICADO | Falta cancelar una espera larga simulada. |
-| 9. Espera de persistencia | NO VERIFICADO | No hay barrera de sincronización de prueba ejecutada en esta ventana. |
-| 10. Transacción SQLite | NO VERIFICADO | La matriz de cancelación no puede sustituirse por pruebas de migración/backup. |
-| 11. Procesamiento parcial | EVIDENCIA HISTÓRICA | En A.13.1 pasó `CancelledSelectiveRecoveryRecordsCancelledAndRetainsStaleCache` 1/1; no se repitió en A.13.2. |
-| 12. Cierre ordenado del launcher | NO VERIFICADO para el worker | La prueba mínima del launcher pasó; no cancela una sincronización durante shutdown. |
-| 13. Carrera cancelación/finalización | NO VERIFICADO | No hay prueba determinista de la carrera. |
+| 1. Job Queued | APROBADO | `QueuedJobCanBeCancelledBeforeWorkerReadWithoutRemoteRequests`; terminal `Cancelled`, cero solicitudes remotas. |
+| 2. Adquisición de credenciales | APROBADO | `CancellationDuringCredentialReadIsPropagatedWithoutRemoteRequest`; proveedor de prueba bloqueable, cero solicitudes remotas. |
+| 3. Espera del semáforo HTTP | APROBADO | Cancelación durante espera con capacidad 1; permiso global reutilizable por llamada posterior. |
+| 4. Solicitud HTTP | APROBADO | Handler bloqueado observa cancelación; un intento y permiso liberado. |
+| 5. Lectura del cuerpo HTTP | APROBADO | Contenido simulado bloqueado cancela; respuesta/cupo liberado para petición posterior. |
+| 6. Paginación | APROBADO EN CLIENTE | Cancelar en la segunda página detiene páginas posteriores. El marcador de caché no comparte esta barrera end-to-end. |
+| 7. Backoff | APROBADO | `ControlledTimeProvider`; cancelación detiene reintentos antes de otro GET. |
+| 8. Espera por rate limit | APROBADO | Respuesta 429 simulada y timer virtual; no hay otro GET después de cancelar. |
+| 9. Espera de persistencia | NO VERIFICADO | No hay una barrera aprobada de contención/cancelación del escritor SQLite coordinado. |
+| 10. Transacción SQLite | NO VERIFICADO | Crash recovery abrupto no sustituye cancelación cooperativa. La exploración de cierre transaccional falló; sin certificación. |
+| 11. Procesamiento parcial | APROBADO | Reejecutada `CancelledSelectiveRecoveryRecordsCancelledAndRetainsStaleCache`; run cancelado y caché previa stale conservada. |
+| 12. Cierre ordenado del host/launcher | NO VERIFICADO | Exploración aislada encontró errores de ciclo de vida y reinicio; no equivale a prueba del launcher de escritorio. |
+| 13. Carrera cancelación/finalización | APROBADO tras corrección | Si el run ya es terminal, cancelación responde HTTP 409. La barrera valida job `Succeeded` y único estado terminal. |
+
+La sesión REL-02A.13.2B ejecutó 10 pruebas focales: nueve nuevas y una reutilizada, 10/10 aprobadas. La prueba de carrera detectó y corrigió una aceptación tardía de cancelación. El detalle por assertion y comando está en `docs/verification/REL-02A.13.2B-github-cancellation-certification.md`. La cobertura sigue parcial hasta certificar CANCEL-09, CANCEL-10 y CANCEL-12.
 
 No se implementaron puntos de fallo ni pruebas de proceso hijo para las ventanas A–F de cierre abrupto. Las pruebas STAB de terminación abrupta de procesos validan SQLite/host startup y no prueban esta máquina de jobs. No se declara pérdida ni recuperación certificada en esas ventanas.
 

@@ -62,14 +62,37 @@ El primer harness runtime terminó con `System.TypeLoadException`: buscaba `Sqli
 
 Se corrigió el harness local para cargar el tipo desde el ensamblado Infrastructure del ZIP. El build Release posterior pasó con **0 advertencias y 0 errores**. El siguiente runner crea un GUID nuevo; no reutiliza la fixture que disparó TypeLoadException. El runner consulta propietarios de archivos del incidente con Windows Restart Manager e inventaría metadatos/hash si no detecta owners; no detiene procesos ni abre las bases originales con SQLite. No se compartió un resumen durable de la primera fixture, por lo que se conservan como evidencia únicamente la salida manual recibida y el estado del build corregido.
 
-## Clasificación y próximos pasos
+## Reproducción controlada final — 26/11/2026
 
-**Causa: todavía indeterminada.** Evidencia concreta: etapa Promotion y tipos de excepción; no hay stack ni códigos SQLite/Win32 del incidente. La integridad y las migraciones de la fuente, backup y staging del incidente permanecen no verificadas. La nueva fixture confirmó el estado de la base 0.1.2 en memoria del harness, pero el resultado no se persistió como artefacto estructurado y no se ejecutó la copia/migración 0.1.3.
+El usuario ejecutó el runner desde PowerShell normal. El runner creó una fixture nueva con DCC 0.1.2, el usuario cerró esa instancia desde Exit y el harness compiló en Release con **0 advertencias y 0 errores**. La corrida quedó en `.artifacts/rel-02a-14b/diagnostic-evidence-36a33c8b690e47e6a8c1543aec4437d2/promotion-harness.log` (artefacto local ignorado, preservado). No se abrió ninguna base del incidente ni Personal.
 
-1. Ejecutar el runner desde PowerShell normal; aborta si hay DCC/puerto ocupados o si Restart Manager detecta handles sobre el incidente.
-2. Crear una fixture completamente nueva con 0.1.2; confirmar 14 migraciones, integrity/FK, proyecto y cierre limpio con Microsoft.Data.Sqlite.
-3. Crear mediante SQLite Online Backup una copia diagnóstica, luego ejecutar el inicializador exacto del ensamblado 0.1.3 sobre esa copia.
-4. Registrar el primer error interno con tipo, HResult, códigos SQLite/Win32 y métodos del stack; inspeccionar únicamente las copias de fixture.
-5. Si el harness falla, determinar el paso exacto dentro de Promotion y separar el eventual error secundario de `StopAsync`. Si pasa, no declarar resuelto: comparar luego con el launcher publicado en una fixture nueva.
+El harness usó Microsoft.Data.Sqlite para inspeccionar la fixture y una copia creada mediante Online Backup; después invocó el inicializador real de los ensamblados del paquete 0.1.3 sobre esa copia. Resultado `PROMOTION_FAILED_IN_HARNESS`; último paso `Promotion`. La secuencia observada fue `Integrity → Schema → Backup → Migration → Integrity → Promotion`.
 
-No implementar correcciones en este incremento. No reintentar con las bases del incidente ni borrar sidecars. No usar Personal, Credential Manager, GitHub o Jira. No ejecutar las 189 pruebas ni el benchmark.
+| Archivo lógico de fixture | Integridad / FK | Migraciones | Proyectos | Resultado |
+|---|---|---:|---:|---|
+| Fuente 0.1.2 | `integrity_check=ok`; cero violaciones FK | 14 | 1 | Conservada |
+| Copia diagnóstica Online Backup | `integrity_check=ok`; cero violaciones FK | 14 | 1 | Conservada; SHA-256 `F3697C926F40EDFEBA300FC8500A0D8CD497085CDE8EE5EC9D9D664D6E92C5F2` |
+| Staging migrado por 0.1.3 | `integrity_check=ok`; cero violaciones FK | 19 | 1 | Válida, pero no promovida; SHA-256 `833CB546FB8068A361A5E80140E467844F80D580DE58AB4AFDD5DA6AC3715A82` |
+
+La causa inmediata quedó demostrada: `DatabaseMigrationHostedService.InitializeSafelyAsync` evalúa `File.Exists(livePath + "-wal") || File.Exists(livePath + "-shm")` y lanza `IOException` antes de `File.Replace` si existe cualquiera de esos nombres. En la fixture se encontraron sidecars de WAL de **0 bytes** y SHM de **32,768 bytes** en la copia objetivo, backup y staging. La excepción capturada por el harness fue `System.IO.IOException`, HResult `0x80131620`, sin código SQLite, código nativo ni Win32, mensaje `SQLite sidecar files remain open; safe promotion cannot be guaranteed.` El staging ya tenía 19 migraciones y pasó integrity/FK; el archivo objetivo permaneció en 14 migraciones. No se borró ningún sidecar y `File.Replace` no se alcanzó.
+
+### Causa raíz y límites de atribución
+
+**Causa raíz confirmada para la reproducción y causa del bloqueo de actualización:** el guardia equipara presencia de archivos auxiliares SQLite con conexiones/handles abiertos. La mera existencia de `-wal`/`-shm` —incluyendo un WAL vacío— no demuestra que queden conexiones abiertas. Por ello, una fixture sana puede completar el backup, la migración y validación del staging, y aun así ser rechazada antes de la sustitución segura. Este mecanismo concuerda con el fallo del paquete 0.1.3 registrado en el incidente, pero el log original solo retuvo `InvalidOperationException` envolvente y no su excepción interna; no se afirma que el texto exacto de excepción del incidente original fuera conservado.
+
+La inspección del código confirma que la comprobación es exclusivamente de existencia de archivo. Las búsquedas de `journal_mode` y `wal_checkpoint` muestran instrucciones explícitas en pruebas, no una política de checkpoint/promoción que resuelva esta condición en el migrador de producción. El Online Backup conserva la semántica WAL observada por SQLite; el diagnóstico no realizó checkpoint manual ni manipulación de sidecars.
+
+El `SqliteException` de `shutdown-failed` del incidente original sigue siendo secundario y **no confirmado**: el harness invocó el inicializador directamente, no hizo un arranque completo del host que reprodujera la ruta de apagado. La hipótesis sobre `GitHubSyncJobQueue.StopAsync` continúa separada de la causa de promoción.
+
+### Conservación y alcance
+
+- La copia objetivo diagnosticada y el backup quedaron en 14 migraciones; el staging quedó en 19. No hubo promoción ni pérdida de datos de la fixture.
+- Se conservaron fixture, copia, backup, staging y sidecars de la corrida para auditoría. No reutilizar ni limpiar esos archivos como parte de la siguiente etapa.
+- No se ejecutó la suite completa ni React; esta tarea fue diagnóstico reproducible y el harness compiló sin advertencias/errores. No se declara certificación funcional del upgrade.
+- No se cambió código funcional ni se modificó ZIP alguno.
+
+### Corrección propuesta, aún no implementada
+
+En una etapa autorizada posterior, sustituir el guard de existencia por una barrera SQLite que haga checkpoint apropiado, cierre y verifique las conexiones del staging, y confirme que la base está en estado seguro para promoción; conservar la protección contra escritores externos y mantener la estrategia de no borrar sidecars manualmente. La estrategia concreta deberá probarse en Windows con WAL, handles activos, sidecars residuales y fallos antes/después de `File.Replace`. También conviene mejorar el log redactado para conservar tipo/HResult de la excepción interna sin incluir mensajes potencialmente sensibles. No se debe aplicar un `File.Replace` a ciegas ni debilitar la protección de concurrencia.
+
+**Dictamen REL-02A.14B.1: PARCIAL — causa del bloqueo confirmada, defecto aún no corregido.** La evidencia no autoriza actualización de la base Personal ni cierre de certificación portable. No implementar la corrección hasta recibir aprobación; no usar bases del incidente y no borrar backups, staging o sidecars.

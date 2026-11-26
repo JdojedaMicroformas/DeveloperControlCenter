@@ -285,3 +285,16 @@ La fila bloqueada anterior registra el intento inicial del sandbox y queda super
 | Error secundario de shutdown | POSIBLE, NO CONFIRMADO | El `StopAsync` de GitHubSyncJobQueue consulta `GitHubSyncJobs`, tabla agregada después del esquema de 0.1.2; puede explicar el `SqliteException` secundario. Falta stack/código. |
 
 **Dictamen REL-02A.14B.1: PARCIAL; causa raíz sin demostrar.** Ver `docs/verification/REL-02A.14B.1-migration-promotion-diagnostic.md`. No se corrigió código ni se reintentó el upgrade sobre el incidente. Requiere una nueva corrida con fixture GUID y el harness corregido antes de continuar.
+
+### Actualización de diagnóstico controlado — 26/11/2026
+
+La corrida manual del harness corregido reprodujo el bloqueo en una fixture nueva 0.1.2 y una copia Online Backup. La fuente y el objetivo conservaron 14 migraciones; el staging alcanzó 19. Las tres bases inspeccionadas devolvieron `integrity_check=ok`, cero violaciones FK y un proyecto. El inicializador de 0.1.3 falló antes de `File.Replace` con `System.IO.IOException` porque el guardia rechaza la mera existencia de `-wal`/`-shm`; en la copia había WAL de 0 bytes y SHM de 32,768 bytes después de terminar el trabajo SQLite. Evidencia local preservada en `.artifacts/rel-02a-14b/diagnostic-evidence-36a33c8b690e47e6a8c1543aec4437d2/promotion-harness.log`.
+
+| ID | Escenario | Estado actualizado | Evidencia / límite |
+|---|---|---|---|
+| MIG-PROMO-01 | Actualizar fixture 0.1.2 con el inicializador empaquetado 0.1.3 | **FALLIDO — causa reproducida** | Falla en guard de sidecars antes de `File.Replace`; error y hashes en informe REL-02A.14B.1. No es una prueba sobre Personal ni sobre la SQLite del incidente. |
+| MIG-PROMO-02 | Integridad, FK y conservación en fuente, Online Backup y staging | **APROBADO en fixture** | Fuente/copia: 14 migraciones; staging: 19; integrity `ok`, FK vacío, 1 proyecto en cada una. El staging no se promovió. |
+| MIG-PROMO-03 | Excepción secundaria de apagado del host tras fallo de startup | **NO VERIFICADO** | No se usó el host completo en el harness; la hipótesis de `GitHubSyncJobQueue.StopAsync` no se confirmó. |
+| MIG-PROMO-04 | Promoción Windows real y recuperación tras reinicio del paquete actualizado | **NO VERIFICADO** | `File.Replace` no fue alcanzado. No continuar la certificación de actualización hasta aprobar una corrección y regresión Windows. |
+
+**Dictamen actualizado REL-02A.14B.1: PARCIAL.** Se confirmó el motivo del rechazo de promoción en una reproducción controlada; el defecto funcional sigue pendiente de autorización/corrección. La excepción interna exacta de la corrida original no estaba retenida por el log y no se atribuye como idéntica sin esa evidencia.

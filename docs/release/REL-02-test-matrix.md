@@ -273,3 +273,15 @@ La fila bloqueada anterior registra el intento inicial del sandbox y queda super
 | Backup/rollback compatible, rechazo 0.1.2, segunda instancia, Host/Origin, inspección visual completa | NO EJECUTADO | Flujo detenido al detectarse fallo de promoción; evidencia insuficiente. |
 
 **Dictamen REL-02A.14B: PARCIAL, con el camino de actualización bloqueado por fallo funcional observado.** Evidencia detallada: `docs/verification/REL-02A.14B-portable-runtime-certification.md`; evidencias locales redactadas bajo `.artifacts/rel-02a-14b/manual-evidence-92eaa3117a3a4281bcb954099164fb85/`. No se cambió el paquete ni se accedió a la base Personal.
+
+## REL-02A.14B.1 — diagnóstico de promoción
+
+| Escenario | Estado | Evidencia |
+|---|---|---|
+| Preservación del incidente | PARCIAL | Se inventarió la base, backup, staging y sidecars; logs confirman `shutdown-complete` y no hay listener posterior. Restart Manager no se pudo ejecutar desde Codex; todavía no se confirma que ningún otro proceso tenga handles. No se tocaron los archivos. |
+| Auditoría del migrador 0.1.3 | APROBADO | Código fuente bajo `src/` igual al commit del paquete; backup online, migración staging, validación y `File.Replace` documentados. `Promotion` agrupa varias operaciones, causa concreta no identificada. |
+| Inspección SQLite original | NO EJECUTADO | Se prohíbe abrir la DB original; no hay integridad/FK/migraciones verificadas para incidente. Se preparó inspección de copias con Microsoft.Data.Sqlite. |
+| Reproducción con fixture 0.1.2→0.1.3 | PENDIENTE MANUAL | Harness dinámico carga el API del ZIP 0.1.3; build Release: 0 advertencias/errores. El sandbox no pudo iniciar PowerShell por `InitializeDefaultDrives`; runner manual creado. |
+| Error secundario de shutdown | POSIBLE, NO CONFIRMADO | El `StopAsync` de GitHubSyncJobQueue consulta `GitHubSyncJobs`, tabla agregada después del esquema de 0.1.2; puede explicar el `SqliteException` secundario. Falta stack/código. |
+
+**Dictamen REL-02A.14B.1: PARCIAL; causa raíz sin demostrar.** Ver `docs/verification/REL-02A.14B.1-migration-promotion-diagnostic.md`. No se corrigió código ni se reintentó el upgrade sobre el incidente. Requiere salida del runner PowerShell normal antes de continuar.

@@ -242,3 +242,15 @@ Ejecución manual en PowerShell normal, commit candidato `0099f7a4bea7bb083d0dcf
 | Regresión acumulada | APROBADO | 188 pruebas regulares aprobadas y benchmark separado 1/1; cero fallidas, omitidas o abortadas. |
 
 **Dictamen REL-02A.13.2C: COMPLETO para certificación local simulada del motor.** No cambia el estado de la certificación real de GitHub.
+
+## REL-02A.14A — candidato portable 0.1.3
+
+| Escenario | Estado | Evidencia |
+|---|---|---|
+| Versionado/documentación y procedencia del código | APROBADO | Commit de preparación `f180adf2434c05bb64c8fb2d11e6d64bb74d4fcd`, hijo de `589ebea6`; el commit funcional certificado `0099f7a4` es ancestro de la fuente. Cambios de empaquetado/documentación y metadata frontend solamente. |
+| npm ci desde git archive limpio | BLOQUEADO | Primer staging bajo `.artifacts` rechazó la creación de `node_modules` con `EPERM`; segundo staging en Temp inició npm ci, pero npm terminó `Exit handler never called` (exit 1). La caché verificada tenía 0 paquetes y `Resolve-DnsName registry.npmjs.org` devolvió “Acceso denegado”. |
+| React build/lint y dotnet publish para este candidato | NO EJECUTADO | El empaquetador detuvo el proceso en npm ci; no se usaron `node_modules` preexistentes ni `-SkipNpmCi`. |
+| ZIP, SHA, manifest e inspección de seguridad | NO GENERADO | No existe `DeveloperControlCenter-win-x64-0.1.3.zip`; no se afirma integridad, contenido ni seguridad de un artefacto inexistente. 0.1.2 no se sobrescribió. |
+| npm audit y React Doctor | BLOQUEADO | Infraestructura de registro npm inaccesible; continúan las limitaciones registradas en REL-02A.13.2C. |
+
+**Dictamen REL-02A.14A: BLOQUEADO por restauración npm en el entorno de construcción.** El informe detallado está en `docs/verification/REL-02A.14A-portable-candidate.md`. No equivale a un defecto del código ni a una certificación del paquete; REL-02A.14B no se inició.

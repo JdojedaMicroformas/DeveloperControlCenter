@@ -11,7 +11,9 @@ public enum SqliteStartupFaultPoint
     DuringMigration,
     AfterStagingValidation,
     BeforeFileReplace,
-    AfterFileReplace
+    AfterFileReplace,
+    DuringPostPromotionValidation,
+    BeforeActiveDatabasePreparation
 }
 
 /// <summary>Fault hooks are registered only by the Testing environment.</summary>

@@ -298,3 +298,25 @@ La corrida manual del harness corregido reprodujo el bloqueo en una fixture nuev
 | MIG-PROMO-04 | Promoción Windows real y recuperación tras reinicio del paquete actualizado | **NO VERIFICADO** | `File.Replace` no fue alcanzado. No continuar la certificación de actualización hasta aprobar una corrección y regresión Windows. |
 
 **Dictamen actualizado REL-02A.14B.1: PARCIAL.** Se confirmó el motivo del rechazo de promoción en una reproducción controlada; el defecto funcional sigue pendiente de autorización/corrección. La excepción interna exacta de la corrida original no estaba retenida por el log y no se atribuye como idéntica sin esa evidencia.
+
+## REL-02A.14B.2 — corrección de promoción SQLite
+
+**Dictamen: COMPLETO para la corrección técnica y regresión local.** No se ejecutó la suite acumulada completa ni benchmark, según alcance; tampoco se generó ZIP nuevo.
+
+| Escenario | Estado | Evidencia |
+|---|---|---|
+| PROM-01 base anterior, 14→19, conservación | APROBADO | Prueba de migración staged con proyecto y relaciones conservadas. |
+| PROM-02 WAL vacío + SHM presente | APROBADO | Observado en staging generado por SQLite antes de preparación; checkpoint/journal DELETE y exclusividad pasaron, promoción real completada sin borrar sidecars a mano. |
+| PROM-03 cambios confirmados en WAL | APROBADO | Registro confirmado legible tras promoción; integrity/FK y migraciones correctas. |
+| PROM-04/05 conexión/writer activo y checkpoint busy | APROBADO | Bloqueo seguro y preservación de fuente, backup y staging; reintento después de liberar conexión correcto. |
+| PROM-06 pooling / base separada | APROBADO | Conexión de otra SQLite continúa operativa; se quitó `ClearAllPools` global en migración/backup. |
+| PROM-07 fallo real de File.Replace | APROBADO | Handle de Windows bloquea reemplazo; fuente 2 migraciones, backup 2 y staging validado en 19 permanecen. |
+| PROM-08 validación posterior fallida | APROBADO | Corrupción sintética posreplace detectada; backup conservado, sin rollback automático. |
+| PROM-09 reinicio tras fallo | APROBADO | Fixtures recuperables y host reiniciado; tests controlados. |
+| PROM-10 apagado sin readiness | APROBADO con límite | Queue no consulta tablas de durabilidad sobre esquema 14. El stack original del incidente no fue retenido, por lo que su excepción exacta no se reconstruyó. |
+| PROM-11 esquemas 14/16/17 | APROBADO | Migraciones a 19 con conservación de relaciones. |
+| PROM-12 interrupción abrupta | APROBADO | Child process terminado en fases de backup, migración, staging, promoción y validación; reinicio recuperable. |
+
+Pruebas finales: `SqliteSafeStartupTests` 38/38; GitHubMigrationTests + SqliteIsolationTests 7/7; Launcher.Tests 4/4. Build Release de solución aprobado con 0 warnings/0 errors; EF model check sin cambios pendientes (dotnet-ef 10.0.9 vs runtime 10.0.13, advertencia informativa). No hubo acceso a SQLite Personal ni a evidencias de incidentes.
+
+Se documentó en `docs/verification/REL-02A.14B.2-migration-promotion-fix.md` y ADR-0008. La certificación de distribución portable después de la corrección queda pendiente para un incremento autorizado posterior.

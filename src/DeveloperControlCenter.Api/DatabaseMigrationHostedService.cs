@@ -55,8 +55,11 @@ public sealed class DatabaseMigrationHostedService(
             _databaseLock = null;
             readiness.MarkDatabaseLockReleased();
             readiness.MarkFailed();
-            logger.LogError("SQLite startup stopped at stage {Stage}; failure type {FailureType}. Sensitive details were omitted.", stage, exception.GetType().Name);
-            throw new InvalidOperationException($"SQLite startup stopped safely at stage {stage}. The active database was not automatically restored.");
+            var root = exception.GetBaseException();
+            var sqlite = FindSqliteException(exception);
+            logger.LogError("SQLite startup stopped at stage {Stage}; failure type {FailureType}, HResult {HResult}, SQLite code {SqliteErrorCode}, extended code {SqliteExtendedErrorCode}. Sensitive details were omitted.",
+                stage, root.GetType().Name, $"0x{root.HResult:X8}", sqlite?.SqliteErrorCode, sqlite?.SqliteExtendedErrorCode);
+            throw new InvalidOperationException($"SQLite startup stopped safely at stage {stage}. The active database was not automatically restored.", exception);
         }
     }
 
@@ -211,30 +214,217 @@ public sealed class DatabaseMigrationHostedService(
                 throw new InvalidOperationException("The staged SQLite database did not reach the expected migration state.");
             if (existed) await EnsureDataPreservedAsync(backupPath, stagingPath, cancellationToken);
 
-            SqliteConnection.ClearAllPools();
-            setStage("Promotion");
+            setStage("Promotion.PrepareStaging");
             await faultInjector.ReachAsync(SqliteStartupFaultPoint.AfterStagingValidation, cancellationToken);
+            await PrepareForPromotionAsync(stagingPath, "staging", setStage, cancellationToken);
             if (existed)
             {
+                await faultInjector.ReachAsync(SqliteStartupFaultPoint.BeforeActiveDatabasePreparation, cancellationToken);
+                await PrepareForPromotionAsync(livePath, "active", setStage, cancellationToken);
+                setStage("Promotion.FileReplace");
                 await faultInjector.ReachAsync(SqliteStartupFaultPoint.BeforeFileReplace, cancellationToken);
-                if (File.Exists(livePath + "-wal") || File.Exists(livePath + "-shm"))
-                    throw new IOException("SQLite sidecar files remain open; safe promotion cannot be guaranteed.");
                 if (!OperatingSystem.IsWindows())
                     throw new PlatformNotSupportedException("Atomic promotion of an existing SQLite database is enabled only on validated Windows runtime builds.");
                 File.Replace(stagingPath, livePath, null, ignoreMetadataErrors: false);
+                logger.LogInformation("SQLite migration promotion replaced the active database atomically; active path details omitted.");
                 await faultInjector.ReachAsync(SqliteStartupFaultPoint.AfterFileReplace, cancellationToken);
+                setStage("Promotion.PostValidation");
+                await faultInjector.ReachAsync(SqliteStartupFaultPoint.DuringPostPromotionValidation, cancellationToken);
+                await ValidatePromotedDatabaseAsync(livePath, cancellationToken);
+                logger.LogInformation("SQLite promoted database passed integrity and migration-history validation.");
             }
             else
             {
+                setStage("Promotion.FileMove");
+                await faultInjector.ReachAsync(SqliteStartupFaultPoint.BeforeFileReplace, cancellationToken);
                 File.Move(stagingPath, livePath);
+                logger.LogInformation("SQLite initial database was moved into place; active path details omitted.");
+                setStage("Promotion.PostValidation");
+                await faultInjector.ReachAsync(SqliteStartupFaultPoint.DuringPostPromotionValidation, cancellationToken);
+                await ValidatePromotedDatabaseAsync(livePath, cancellationToken);
+                logger.LogInformation("New SQLite database passed integrity and migration-history validation.");
             }
         }
         catch
         {
-            SqliteConnection.ClearAllPools();
             // Keep successful backups and staging files for diagnosis/recovery. Never restore automatically.
             throw;
         }
+    }
+
+    private async Task PrepareForPromotionAsync(string path, string databaseRole, Action<string> setStage, CancellationToken cancellationToken)
+    {
+        var operation = $"Promotion.{databaseRole}.Open";
+        setStage(operation);
+        var connectionString = new SqliteConnectionStringBuilder
+        {
+            DataSource = path,
+            Mode = SqliteOpenMode.ReadWrite,
+            Cache = SqliteCacheMode.Private,
+            Pooling = false,
+            ForeignKeys = true,
+            DefaultTimeout = 0
+        }.ToString();
+
+        try
+        {
+            await using (var connection = new SqliteConnection(connectionString))
+            {
+                await connection.OpenAsync(cancellationToken);
+
+                operation = $"Promotion.{databaseRole}.BusyTimeout";
+                setStage(operation);
+                await ExecuteNonQueryAsync(connection, "PRAGMA busy_timeout=0;", cancellationToken);
+
+                operation = $"Promotion.{databaseRole}.Checkpoint";
+                setStage(operation);
+                var (busy, logFrames, checkpointedFrames) = await CheckpointAsync(connection, cancellationToken);
+                logger.LogInformation("SQLite promotion checkpoint completed for {DatabaseRole}: mode {CheckpointMode}, busy {Busy}, log frames {LogFrames}, checkpointed frames {CheckpointedFrames}.",
+                    databaseRole, "TRUNCATE", busy, logFrames, checkpointedFrames);
+                if (busy != 0 || (logFrames >= 0 && checkpointedFrames < logFrames))
+                    throw new IOException("SQLite WAL checkpoint was busy or incomplete; promotion was refused.");
+
+                operation = $"Promotion.{databaseRole}.JournalMode";
+                setStage(operation);
+                var effectiveJournalMode = await ExecuteScalarTextAsync(connection, "PRAGMA journal_mode=DELETE;", cancellationToken);
+                logger.LogInformation("SQLite promotion journal mode transition for {DatabaseRole} acquired database-level exclusion: requested {RequestedJournalMode}, effective {EffectiveJournalMode}.",
+                    databaseRole, "DELETE", effectiveJournalMode);
+                if (!string.Equals(effectiveJournalMode, "delete", StringComparison.OrdinalIgnoreCase))
+                    throw new IOException("SQLite did not enter DELETE journal mode; promotion was refused.");
+
+                operation = $"Promotion.{databaseRole}.Integrity";
+                setStage(operation);
+                await ValidateDatabaseAsync(connection, cancellationToken);
+            }
+
+            var wal = InspectSidecar(path + "-wal");
+            var shm = InspectSidecar(path + "-shm");
+            operation = $"Promotion.{databaseRole}.ExclusiveFileCheck";
+            setStage(operation);
+            var mainExclusive = CanOpenWithoutSharing(path);
+            var walExclusive = !wal.Exists || CanOpenWithoutSharing(path + "-wal");
+            var shmExclusive = !shm.Exists || CanOpenWithoutSharing(path + "-shm");
+            logger.LogInformation("SQLite promotion resources checked for {DatabaseRole}: main exclusive {MainExclusive}, WAL present {WalPresent}, WAL bytes {WalBytes}, WAL exclusive {WalExclusive}, SHM present {ShmPresent}, SHM bytes {ShmBytes}, SHM exclusive {ShmExclusive}.",
+                databaseRole, mainExclusive, wal.Exists, wal.Length, walExclusive, shm.Exists, shm.Length, shmExclusive);
+            if (!mainExclusive || !walExclusive || !shmExclusive)
+                throw new IOException("SQLite files are still held by another process; safe promotion cannot be guaranteed.");
+        }
+        catch (Exception exception)
+        {
+            var sqlite = FindSqliteException(exception);
+            logger.LogError("SQLite promotion preparation failed at {Operation} for {DatabaseRole}; type {FailureType}, HResult {HResult}, SQLite code {SqliteErrorCode}, extended code {SqliteExtendedErrorCode}. Sensitive details were omitted.",
+                operation, databaseRole, exception.GetBaseException().GetType().Name, $"0x{exception.GetBaseException().HResult:X8}", sqlite?.SqliteErrorCode, sqlite?.SqliteExtendedErrorCode);
+            throw;
+        }
+    }
+
+    private static async Task<(long Busy, long LogFrames, long CheckpointedFrames)> CheckpointAsync(SqliteConnection connection, CancellationToken cancellationToken)
+    {
+        await using var command = connection.CreateCommand();
+        command.CommandText = "PRAGMA wal_checkpoint(TRUNCATE);";
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        if (!await reader.ReadAsync(cancellationToken))
+            throw new InvalidDataException("SQLite did not return a WAL checkpoint result.");
+        return (reader.GetInt64(0), reader.GetInt64(1), reader.GetInt64(2));
+    }
+
+    private static async Task<string> ExecuteScalarTextAsync(SqliteConnection connection, string commandText, CancellationToken cancellationToken)
+    {
+        await using var command = connection.CreateCommand();
+        command.CommandText = commandText;
+        return Convert.ToString(await command.ExecuteScalarAsync(cancellationToken)) ?? string.Empty;
+    }
+
+    private static async Task ExecuteNonQueryAsync(SqliteConnection connection, string commandText, CancellationToken cancellationToken)
+    {
+        await using var command = connection.CreateCommand();
+        command.CommandText = commandText;
+        await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    private static (bool Exists, long Length) InspectSidecar(string path)
+    {
+        SqliteDatabasePathResolver.EnsureNoReparsePoints(path);
+        try
+        {
+            var attributes = File.GetAttributes(path);
+            if ((attributes & FileAttributes.Directory) != 0)
+                throw new IOException("A SQLite sidecar path unexpectedly refers to a directory.");
+            return (true, new FileInfo(path).Length);
+        }
+        catch (FileNotFoundException)
+        {
+            return (false, 0);
+        }
+        catch (DirectoryNotFoundException)
+        {
+            return (false, 0);
+        }
+    }
+
+    private static bool CanOpenWithoutSharing(string path)
+    {
+        try
+        {
+            using var handle = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None);
+            return true;
+        }
+        catch (FileNotFoundException)
+        {
+            return !PathExistsStrict(path);
+        }
+        catch (IOException)
+        {
+            return false;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    private static bool PathExistsStrict(string path)
+    {
+        try
+        {
+            _ = File.GetAttributes(path);
+            return true;
+        }
+        catch (FileNotFoundException) { return false; }
+        catch (DirectoryNotFoundException) { return false; }
+    }
+
+    private async Task ValidatePromotedDatabaseAsync(string path, CancellationToken cancellationToken)
+    {
+        await ValidateDatabaseAsync(path, cancellationToken);
+        // Read migration history only after the atomic replacement; no automatic rollback is attempted.
+        var (applied, known) = await ReadMigrationStateAsync(path, cancellationToken);
+        if (applied.Count != known.Count || applied.Except(known, StringComparer.Ordinal).Any())
+            throw new InvalidDataException("The promoted SQLite database does not have the expected migration history.");
+    }
+
+    private static async Task ValidateDatabaseAsync(SqliteConnection connection, CancellationToken cancellationToken)
+    {
+        await using (var integrity = connection.CreateCommand())
+        {
+            integrity.CommandText = "PRAGMA integrity_check";
+            var result = Convert.ToString(await integrity.ExecuteScalarAsync(cancellationToken));
+            if (!string.Equals(result, "ok", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("SQLite integrity validation failed.");
+        }
+        await using (var foreignKeys = connection.CreateCommand())
+        {
+            foreignKeys.CommandText = "PRAGMA foreign_key_check";
+            await using var reader = await foreignKeys.ExecuteReaderAsync(cancellationToken);
+            if (await reader.ReadAsync(cancellationToken)) throw new InvalidDataException("SQLite foreign key validation failed.");
+        }
+    }
+
+    private static SqliteException? FindSqliteException(Exception exception)
+    {
+        for (var current = exception; current is not null; current = current.InnerException!)
+            if (current is SqliteException sqlite) return sqlite;
+        return null;
     }
 
     private async Task<(HashSet<string> Applied, HashSet<string> Known)> ReadMigrationStateAsync(string path, CancellationToken ct)
@@ -259,19 +449,7 @@ public sealed class DatabaseMigrationHostedService(
     {
         await using var connection = new SqliteConnection(CreateConnectionString(path, readOnly: true));
         await connection.OpenAsync(ct);
-        await using (var integrity = connection.CreateCommand())
-        {
-            integrity.CommandText = "PRAGMA integrity_check";
-            var result = Convert.ToString(await integrity.ExecuteScalarAsync(ct));
-            if (!string.Equals(result, "ok", StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException("SQLite integrity validation failed.");
-        }
-        await using (var foreignKeys = connection.CreateCommand())
-        {
-            foreignKeys.CommandText = "PRAGMA foreign_key_check";
-            await using var reader = await foreignKeys.ExecuteReaderAsync(ct);
-            if (await reader.ReadAsync(ct)) throw new InvalidDataException("SQLite foreign key validation failed.");
-        }
+        await ValidateDatabaseAsync(connection, ct);
     }
 
     private static async Task EnsureDataPreservedAsync(string backupPath, string stagedPath, CancellationToken ct)

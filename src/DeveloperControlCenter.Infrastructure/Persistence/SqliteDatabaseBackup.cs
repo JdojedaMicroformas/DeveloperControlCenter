@@ -38,7 +38,6 @@ public static class SqliteDatabaseBackup
         }
         catch
         {
-            SqliteConnection.ClearAllPools();
             if (destinationCreated && File.Exists(destination)) File.Delete(destination);
             throw;
         }

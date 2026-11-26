@@ -438,12 +438,19 @@ public sealed class GitHubSyncJobQueue : BackgroundService
             await _testHook.ReachAsync(GitHubSyncJobTestPoint.QueueStoppingBeforeDrain, Guid.Empty, cancellationToken);
         _channel.Writer.TryComplete();
         foreach (var cancellation in _cancellations.Values) await cancellation.CancelAsync();
-        await using var database = await _databases.CreateDbContextAsync(CancellationToken.None);
-        var now = _clock.GetUtcNow();
-        await database.GitHubSyncJobs.Where(job => job.State == GitHubSyncJobState.Queued)
-            .ExecuteUpdateAsync(update => update.SetProperty(job => job.State, GitHubSyncJobState.Interrupted)
-                .SetProperty(job => job.CompletedAtUtc, now).SetProperty(job => job.LastProgressAtUtc, now)
-                .SetProperty(job => job.SafeMessage, "La aplicación se cerró antes de completar esta sincronización."), CancellationToken.None);
+        if (_readiness.IsReady)
+        {
+            await using var database = await _databases.CreateDbContextAsync(CancellationToken.None);
+            var now = _clock.GetUtcNow();
+            await database.GitHubSyncJobs.Where(job => job.State == GitHubSyncJobState.Queued)
+                .ExecuteUpdateAsync(update => update.SetProperty(job => job.State, GitHubSyncJobState.Interrupted)
+                    .SetProperty(job => job.CompletedAtUtc, now).SetProperty(job => job.LastProgressAtUtc, now)
+                    .SetProperty(job => job.SafeMessage, "La aplicación se cerró antes de completar esta sincronización."), CancellationToken.None);
+        }
+        else
+        {
+            _logger.LogInformation("GitHub sync queue skipped shutdown persistence because the host did not reach database readiness.");
+        }
         await base.StopAsync(cancellationToken);
     }
 }

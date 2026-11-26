@@ -260,3 +260,16 @@ Ejecución manual en PowerShell normal, commit candidato `0099f7a4bea7bb083d0dcf
 La fila bloqueada anterior registra el intento inicial del sandbox y queda superada por la construcción manual limpia en PowerShell normal de Windows. npm ping PONG, `npm ci`, React build/lint y publish win-x64 pasaron; la fuente del paquete coincide byte por byte con un `git archive` independiente del commit `f180adf`. El ZIP 0.1.3 de SHA-256 `756CF6FA…01B1C5CC` pasó extracción, metadatos e inspección de seguridad; npm audit JSON v2 informó cero vulnerabilidades. El manifest original conserva `npmAudit=blocked`, complementado por la auditoría posterior documentada en el informe.
 
 **Dictamen consolidado REL-02A.14A: APTO PARA CERTIFICACIÓN CON RESTRICCIONES.** React Doctor no verificado por ENOTFOUND desde este entorno; el ZIP no se ejecutó. Continúan pendientes GitHub real, certificación visual/runtime 14B, migración Personal y la señal de latencia del benchmark (+20.4% a +56.8%, sin causa demostrada).
+
+## REL-02A.14B — runtime portable 0.1.3
+
+| Escenario | Estado | Evidencia |
+|---|---|---|
+| Verificación/extracción ZIP 0.1.2 y 0.1.3 | APROBADO | SHA esperados coinciden; 434 y 436 entradas extraídas fuera del repositorio. |
+| Arranque HTTP/UI estática de 0.1.2 | APROBADO | `/health`, `/`, JS y `/api/projects/` HTTP 200; binding `127.0.0.1:5191`; cierre normal. |
+| Instalación nueva 0.1.3 | APROBADO | Mismos endpoints HTTP 200, proyecto sintético creado, cierre normal con puerto liberado. Conteo de migraciones no consultado. |
+| Actualización 0.1.2→0.1.3 | FALLIDO | Startup failure en etapa `SQLite migration promotion`; no se alcanzó readiness. Base, backup y staging quedaron preservados. No repetir hasta diagnosticar en fixture desechable. |
+| Integridad/FK y conteos 14/19 | NO VERIFICADO | CLI SQLite no disponible; no se ejecutaron PRAGMA ni se afirma migración completada. |
+| Backup/rollback compatible, rechazo 0.1.2, segunda instancia, Host/Origin, inspección visual completa | NO EJECUTADO | Flujo detenido al detectarse fallo de promoción; evidencia insuficiente. |
+
+**Dictamen REL-02A.14B: PARCIAL, con el camino de actualización bloqueado por fallo funcional observado.** Evidencia detallada: `docs/verification/REL-02A.14B-portable-runtime-certification.md`; evidencias locales redactadas bajo `.artifacts/rel-02a-14b/manual-evidence-92eaa3117a3a4281bcb954099164fb85/`. No se cambió el paquete ni se accedió a la base Personal.

@@ -7,7 +7,10 @@ public enum GitHubSyncJobTestPoint
     WorkerReadyBeforeRead,
     RepositoryFetchedBeforePersistence,
     ResultsPersistedBeforeTerminalJobUpdate,
-    CancellationPersistedBeforeSignal
+    CancellationSignalledBeforePersistence,
+    PersistenceCancellationObserved,
+    WorkerCancellationObserved,
+    QueueStoppingBeforeDrain
 }
 
 public interface IGitHubSyncJobTestHook

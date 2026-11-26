@@ -10,13 +10,23 @@ namespace DeveloperControlCenter.Launcher;
 
 internal sealed class LauncherRuntime
 {
+    private readonly ApiHostOptions _runtimeOptions;
+    private readonly bool _startInstancePipe;
     private WebApplication? _host;
     private InstancePipeServer? _pipeServer;
+
+    public LauncherRuntime(ApiHostOptions? runtimeOptions = null, bool startInstancePipe = true)
+    {
+        _runtimeOptions = runtimeOptions ?? new ApiHostOptions(LauncherMode: true, LoopbackPort: LauncherIdentity.Port,
+            ContentRootPath: AppContext.BaseDirectory, EnvironmentName: Environments.Production);
+        _startInstancePipe = startInstancePipe;
+    }
 
     public string StartupStage { get; private set; } = "host-composition";
     public bool HostStarted { get; private set; }
     public bool HostReady => _host?.Services.GetService<HostReadiness>()?.IsReady ?? false;
     public bool DatabaseLockHeld => _host?.Services.GetService<HostReadiness>()?.DatabaseLockHeld ?? false;
+    internal IServiceProvider? Services => _host?.Services;
     public IReadOnlyCollection<string> ListenerAddresses =>
         _host?.Services.GetService<IServer>()?.Features.Get<IServerAddressesFeature>()?.Addresses.ToArray() ?? [];
 
@@ -25,11 +35,7 @@ internal sealed class LauncherRuntime
     public async Task StartAsync(string pipeName, CancellationToken cancellationToken)
     {
         StartupStage = "host-composition";
-        _host = ApiHost.Build([], new ApiHostOptions(
-            LauncherMode: true,
-            LoopbackPort: LauncherIdentity.Port,
-            ContentRootPath: AppContext.BaseDirectory,
-            EnvironmentName: Environments.Production));
+        _host = ApiHost.Build([], _runtimeOptions);
 
         StartupStage = "host-start";
         await _host.StartAsync(cancellationToken);
@@ -38,13 +44,24 @@ internal sealed class LauncherRuntime
         StartupStage = "host-readiness";
         if (!HostReady)
             throw new InvalidOperationException("The ASP.NET Core host did not report completed local database initialization.");
-        if (!ListenerAddresses.Contains(LauncherIdentity.LocalUrl.TrimEnd('/'), StringComparer.OrdinalIgnoreCase))
+        if (!HasExpectedLoopbackListener())
             throw new InvalidOperationException("The ASP.NET Core host did not bind the configured loopback listener.");
-        StartupStage = "instance-pipe";
-        _pipeServer = new InstancePipeServer(pipeName, OpenBrowser);
-        _pipeServer.Start();
+        if (_startInstancePipe)
+        {
+            StartupStage = "instance-pipe";
+            _pipeServer = new InstancePipeServer(pipeName, OpenBrowser);
+            _pipeServer.Start();
+        }
         StartupStage = "ready";
         StartupDiagnosticLog.Record("ready", StartupStage, "launcher-runtime", this);
+    }
+
+    private bool HasExpectedLoopbackListener()
+    {
+        if (_runtimeOptions.LoopbackPort > 0)
+            return ListenerAddresses.Contains($"http://127.0.0.1:{_runtimeOptions.LoopbackPort}", StringComparer.OrdinalIgnoreCase);
+        return ListenerAddresses.Any(address => Uri.TryCreate(address, UriKind.Absolute, out var uri) &&
+            uri.Host == "127.0.0.1" && uri.Port > 0);
     }
 
     public async Task StopAsync()

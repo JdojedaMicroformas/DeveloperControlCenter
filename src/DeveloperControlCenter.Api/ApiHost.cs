@@ -23,7 +23,9 @@ public sealed record ApiHostOptions(
     bool LauncherMode = false,
     int LoopbackPort = 5191,
     string? ContentRootPath = null,
-    string? EnvironmentName = null);
+    string? EnvironmentName = null,
+    IReadOnlyDictionary<string, string?>? ConfigurationOverrides = null,
+    Action<IServiceCollection>? ConfigureTestingServices = null);
 
 /// <summary>Builds the single API host composition used by dotnet run, the Windows launcher, and TestHost.</summary>
 public static class ApiHost
@@ -38,6 +40,13 @@ public static class ApiHost
             ContentRootPath = runtime.ContentRootPath,
             EnvironmentName = runtime.EnvironmentName ?? (runtime.LauncherMode ? Environments.Production : null)
         });
+        if (runtime.ConfigurationOverrides is not null)
+        {
+            if (!string.Equals(builder.Environment.EnvironmentName, Environments.Development, StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(builder.Environment.EnvironmentName, "Testing", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Runtime configuration overrides are supported only in Development or Testing.");
+            builder.Configuration.AddInMemoryCollection(runtime.ConfigurationOverrides);
+        }
 
         if (runtime.LauncherMode)
         {
@@ -106,6 +115,13 @@ public static class ApiHost
         builder.Services.AddSingleton<AlertEvaluationCoordinator>();
         builder.Services.AddSingleton<IAlertApplicationService, EfAlertApplicationService>();
         builder.Services.AddHostedService<AlertEvaluationScheduler>();
+
+        if (runtime.ConfigureTestingServices is not null)
+        {
+            if (!builder.Environment.IsEnvironment("Testing"))
+                throw new InvalidOperationException("Test service overrides are supported only in the Testing environment.");
+            runtime.ConfigureTestingServices(builder.Services);
+        }
 
         var app = builder.Build();
         app.UseMiddleware<LocalRequestGuardMiddleware>();

@@ -68,6 +68,8 @@ public sealed class GitHubSyncJobQueue : BackgroundService
         await _admission.WaitAsync(cancellationToken);
         try
         {
+            if (Volatile.Read(ref _isStopping) != 0)
+                throw new GitHubSyncQueueFullException("La aplicación está cerrando y no admite sincronizaciones nuevas.");
             await using var database = await _databases.CreateDbContextAsync(cancellationToken);
             var duplicate = await database.GitHubSyncJobs.AsNoTracking()
                 .SingleOrDefaultAsync(job => job.InstallationId == normalized.InstallationId && job.IdempotencyKey == key, cancellationToken);
@@ -190,14 +192,17 @@ public sealed class GitHubSyncJobQueue : BackgroundService
                 run.InstallationId == job.InstallationId && run.StartedAtUtc >= startedAt &&
                 run.State != GitHubSyncRunState.Running, cancellationToken))
             return false;
+        var cancellation = _cancellations.GetOrAdd(id, static _ => new CancellationTokenSource());
+        await cancellation.CancelAsync();
+        if (_testHook is not null) await _testHook.ReachAsync(GitHubSyncJobTestPoint.CancellationSignalledBeforePersistence, id, cancellationToken);
         var updated = await database.GitHubSyncJobs.Where(item => item.Id == id && item.State == GitHubSyncJobState.Running)
             .ExecuteUpdateAsync(update => update.SetProperty(item => item.State, GitHubSyncJobState.CancelRequested)
                 .SetProperty(item => item.CancellationRequestedAtUtc, now)
                 .SetProperty(item => item.LastProgressAtUtc, now), cancellationToken);
-        if (updated == 0) return false;
-        if (_testHook is not null) await _testHook.ReachAsync(GitHubSyncJobTestPoint.CancellationPersistedBeforeSignal, id, cancellationToken);
-        if (_cancellations.TryGetValue(id, out var cancellation)) await cancellation.CancelAsync();
-        return true;
+        if (updated != 0) return true;
+        var terminal = await database.GitHubSyncJobs.AsNoTracking().Where(item => item.Id == id)
+            .Select(item => item.State).SingleOrDefaultAsync(cancellationToken);
+        return terminal is GitHubSyncJobState.Cancelled or GitHubSyncJobState.Interrupted;
     }
 
     public async Task<GitHubSyncJobView> RetryAsync(Guid id, string? idempotencyKey, CancellationToken cancellationToken)
@@ -294,6 +299,8 @@ public sealed class GitHubSyncJobQueue : BackgroundService
         }
         catch (OperationCanceledException) when (linked.IsCancellationRequested)
         {
+            if (_testHook is not null)
+                await _testHook.ReachAsync(GitHubSyncJobTestPoint.WorkerCancellationObserved, jobId, CancellationToken.None);
             var interrupted = Volatile.Read(ref _isStopping) != 0;
             await CompleteFromRunAsync(jobId, interrupted ? GitHubSyncJobState.Interrupted : GitHubSyncJobState.Cancelled,
                 interrupted ? "La aplicación se cerró durante la ejecución." : "La sincronización fue cancelada.",
@@ -427,6 +434,8 @@ public sealed class GitHubSyncJobQueue : BackgroundService
     {
         if (Interlocked.Exchange(ref _stopStarted, 1) != 0) return;
         Volatile.Write(ref _isStopping, 1);
+        if (_testHook is not null)
+            await _testHook.ReachAsync(GitHubSyncJobTestPoint.QueueStoppingBeforeDrain, Guid.Empty, cancellationToken);
         _channel.Writer.TryComplete();
         foreach (var cancellation in _cancellations.Values) await cancellation.CancelAsync();
         await using var database = await _databases.CreateDbContextAsync(CancellationToken.None);
@@ -439,5 +448,5 @@ public sealed class GitHubSyncJobQueue : BackgroundService
     }
 }
 
-public sealed class GitHubSyncQueueFullException() : Exception("La cola local de sincronización está llena; inténtalo más tarde.");
+public sealed class GitHubSyncQueueFullException(string message = "La cola local de sincronización está llena; inténtalo más tarde.") : Exception(message);
 public sealed class GitHubSyncIdempotencyConflictException() : Exception("La clave de idempotencia ya se usó con un contenido diferente.");

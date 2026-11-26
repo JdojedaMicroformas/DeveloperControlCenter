@@ -214,3 +214,17 @@ Se comprobó el launcher 0.1.2 activo y se ejecutó Test Access. Como el conecto
 | React/build/EF | APROBADO | React build/lint; build Release; no pending EF model changes. React Doctor permanece pendiente por DNS. |
 
 **Dictamen REL-02A.13.2: PARCIAL.** Esperar los resultados de ejecución en PowerShell normal antes de certificar la suite o el benchmark.
+
+## Estado actualizado REL-02A.13.2B — ventanas de cancelación
+
+La matriz CANCEL-01 a CANCEL-13 se ejecutó con GitHub simulado y SQLite temporal. `dotnet test ... --filter "FullyQualifiedName~Cancel|FullyQualifiedName~Cancellation"`: 14/14 aprobadas; la integración del runtime del launcher con un worker activo y un enqueue concurrente rechazado: 1/1 aprobada. No se ejecutó la suite acumulada ni el benchmark.
+
+| Ventanas | Estado | Evidencia |
+|---|---|---|
+| CANCEL-01/02/11/13 | APROBADO | Cola sin iniciar, lectura de credencial, cancelación selectiva y carrera de finalización; regresión focal actual incluida. |
+| CANCEL-03/04/05/06/07/08 | APROBADO | Semáforo HTTP, solicitud/cuerpo, paginación, backoff y espera de rate limit con barreras y token de cancelación; CANCEL-06 no valida la completitud de caché en la misma prueba de transporte. |
+| CANCEL-09 | APROBADO | Espera real frente al escritor nativo SQLite con `BEGIN IMMEDIATE`; caché/timestamp conservados, trabajo posterior escribe, integridad/FK correctas. No existe un gate de escritura de aplicación independiente. |
+| CANCEL-10 | APROBADO | Transacción de persistencia real pausada antes del commit; cancelación cooperativa revierte item no confirmado, preserva caché previa e integridad, y permite escritura posterior. |
+| CANCEL-12 | APROBADO | `LauncherRuntime.StopAsync` con Kestrel loopback y worker activo; un enqueue concurrente se rechaza antes de persistirse; host reiniciado sobre la misma SQLite, job terminal, sin reanudación remota y lock liberado. No es certificación visual de la bandeja. |
+
+**Dictamen focal REL-02A.13.2B: COMPLETO para CANCEL-01 a CANCEL-13.** Esto no modifica el resultado PARCIAL de certificación real GitHub, ni declara completa la suite acumulada o el benchmark.

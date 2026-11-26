@@ -320,3 +320,18 @@ La corrida manual del harness corregido reprodujo el bloqueo en una fixture nuev
 Pruebas finales: `SqliteSafeStartupTests` 38/38; GitHubMigrationTests + SqliteIsolationTests 7/7; Launcher.Tests 4/4. Build Release de solución aprobado con 0 warnings/0 errors; EF model check sin cambios pendientes (dotnet-ef 10.0.9 vs runtime 10.0.13, advertencia informativa). No hubo acceso a SQLite Personal ni a evidencias de incidentes.
 
 Se documentó en `docs/verification/REL-02A.14B.2-migration-promotion-fix.md` y ADR-0008. La certificación de distribución portable después de la corrección queda pendiente para un incremento autorizado posterior.
+
+## REL-02A.14B.3 — regresión acumulada de la corrección SQLite
+
+| Escenario | Estado | Evidencia |
+|---|---|---|
+| UnitTests | APROBADO | 41/41 en PowerShell normal, exit code 0. TRX: `.artifacts/rel-02a-14b-3/test-results/UnitTests-manual.trx`. |
+| Launcher.Tests | APROBADO | 4/4, exit code 0. TRX: `.artifacts/rel-02a-14b-3/test-results/Launcher.Tests.trx`. |
+| IntegrationTests | APROBADO | 151/151 en PowerShell normal, exit code 0. Se excluyó únicamente `Durable276RepositoryBenchmarkMeasuresAcceptedThroughSqliteTerminalAtEachConcurrency`; el benchmark sintético quedó incluido. TRX: `.artifacts/rel-02a-14b-3/manual/integration-manual.trx`. |
+| Suite acumulada | APROBADO | 196/196; conteo suma solo las tres suites completas. No suma de nuevo el caso de cancelación aislado. |
+| Intermitencia de cancelación con escritor SQLite | RIESGO RESIDUAL | Ejecución inicial: 150/151, HTTP 409; repetición aislada en el agente: timeout. Caso aislado manual 1/1 y suite manual 151/151 aprobaron. Causa no atribuida definitivamente. Evidencia manual y logs diagnósticos en `.artifacts/rel-02a-14b-3/manual/`. |
+| SQLite promotion, WAL, backups, migraciones y recuperación | APROBADO | 38 `SqliteSafeStartupTests`, 2 `GitHubMigrationTests`, 5 `SqliteIsolationTests`, 6 escenarios de terminación abrupta; incluidos en IntegrationTests. 19 migraciones enumeradas y EF model check sin cambios pendientes. |
+| Build Release, React build/lint, diff check | APROBADO | Build directo 0 warnings/0 errors; npm build y lint aprobados; `git diff --check` limpio. Ver informe 14B.3 para discrepancia de intentos de build y versión EF Tools. |
+| Dependencias y seguridad de datos | APROBADO | No cambió el grafo npm respecto a 0.1.3; no se añadieron migraciones. Fixtures temporales; SQLite Personal y bases originales del incidente no utilizadas. |
+
+**Dictamen REL-02A.14B.3: COMPLETO. APTO PARA GENERAR CANDIDATO PORTABLE 0.1.4.** Este dictamen aprueba la generación del candidato, no la certificación o publicación del ZIP. Informe: `docs/verification/REL-02A.14B.3-migration-fix-regression.md`.

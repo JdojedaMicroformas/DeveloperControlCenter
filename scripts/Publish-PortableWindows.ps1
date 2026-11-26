@@ -12,6 +12,9 @@ param(
 
     [string]$SourceBranch,
 
+    [ValidatePattern('^[0-9a-fA-F]{40}$')]
+    [string]$CertifiedFunctionalCommit = 'a402defcf32f983528da029aeccdf1fd5a3aaf07',
+
     [ValidateSet('passed', 'blocked', 'not-run')]
     [string]$NpmAuditStatus = 'not-run',
 
@@ -277,7 +280,11 @@ Si DCC no inicia, conserva el mensaje de error y consulta el log local. No borre
         fileName = $archiveName
         sourceCommit = $commit
         sourceBranch = $SourceBranch
+        certifiedFunctionalCommit = $CertifiedFunctionalCommit.ToLowerInvariant()
         sdkVersion = $sdkVersion
+        runtime = @($runtimeConfig.runtimeOptions.includedFrameworks | ForEach-Object {
+            [ordered]@{ name = $_.name; version = $_.version }
+        })
         runtimeIdentifier = 'win-x64'
         selfContained = $true
         configuration = 'Release'
@@ -292,6 +299,12 @@ Si DCC no inicia, conserva el mensaje de error y consulta el log local. No borre
         nugetAudit = $NuGetAuditStatus
         reactDoctor = $ReactDoctorStatus
         databaseIncluded = $false
+        knownRestrictions = @(
+            'Candidate only; portable runtime certification and public distribution approval are pending.',
+            'Corporate GitHub App real-data certification remains pending.',
+            'SQLite writer-cancellation integration test was intermittent in initial runs; later isolated and full manual Windows runs passed, with cause undetermined.',
+            'The durable 276-repository benchmark previously showed latency above the historical baseline; it was not repeated for this SQLite-only fix.'
+        )
     }
     $distributionManifest | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $externalManifestPath -Encoding UTF8
     Set-Content -LiteralPath $shaFilePath -Value "$archiveHash  $archiveName" -Encoding ASCII

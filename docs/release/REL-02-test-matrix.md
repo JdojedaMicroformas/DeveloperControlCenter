@@ -228,3 +228,17 @@ La matriz CANCEL-01 a CANCEL-13 se ejecutó con GitHub simulado y SQLite tempora
 | CANCEL-12 | APROBADO | `LauncherRuntime.StopAsync` con Kestrel loopback y worker activo; un enqueue concurrente se rechaza antes de persistirse; host reiniciado sobre la misma SQLite, job terminal, sin reanudación remota y lock liberado. No es certificación visual de la bandeja. |
 
 **Dictamen focal REL-02A.13.2B: COMPLETO para CANCEL-01 a CANCEL-13.** Esto no modifica el resultado PARCIAL de certificación real GitHub, ni declara completa la suite acumulada o el benchmark.
+
+## REL-02A.13.2C — regresión acumulada final
+
+Ejecución manual en PowerShell normal, commit candidato `0099f7a4bea7bb083d0dcf99a9b5d764e87c7aab`; SQLite temporal y GitHub simulado. Los TRX registran UnitTests 41/41, Launcher.Tests 4/4 e IntegrationTests 143/143. La suite regular excluyó únicamente `Durable276RepositoryBenchmarkMeasuresAcceptedThroughSqliteTerminalAtEachConcurrency`; el benchmark se ejecutó aparte y aprobó 1/1. No se agregan resultados históricos al conteo.
+
+| Alcance | Resultado final | Evidencia |
+|---|---|---|
+| CRASH-01..06 | APROBADO, 6/6 dentro de IntegrationTests | TRX acumulado incluye los seis escenarios `WorkerProcessTerminationAtDurableBoundaryRecoversWithoutAutomaticRetry`; integrity/FK y recuperación verificadas por las aserciones. |
+| CANCEL-01..13 | APROBADO en la suite acumulada | IntegrationTests incluye los escenarios de cola, credenciales, HTTP, paginación, retry/rate-limit, escritor/commit SQLite, recuperación selectiva y carrera terminal. Launcher.Tests incluye cierre del runtime con worker activo, lock y reinicio. |
+| Migración y recuperación SQLite | APROBADO en la suite acumulada | Fixtures 14/16/17, backup WAL, rechazo de esquema más nuevo, fallos de backup/staging/promoción, integrity/FK. No se usó Personal. |
+| Benchmark 276/8 | APROBADO funcionalmente; latencia superior a históricos | 12 bases temporales, tres repeticiones por concurrencia, 276 repos, 804 items, 8 fallos, 277 requests por repetición; ver informe 13.2C. |
+| Regresión acumulada | APROBADO | 188 pruebas regulares aprobadas y benchmark separado 1/1; cero fallidas, omitidas o abortadas. |
+
+**Dictamen REL-02A.13.2C: COMPLETO para certificación local simulada del motor.** No cambia el estado de la certificación real de GitHub.

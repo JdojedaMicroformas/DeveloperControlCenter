@@ -1,9 +1,12 @@
 # REL-02A.13.2 — Certificación final del motor de sincronización GitHub
 
-**Dictamen: PARCIAL**
+**Dictamen final consolidado: COMPLETO para la certificación local simulada (REL-02A.13.2C).**
 **Rama:** `feature/REL-02-integrations-certification`
-**Commit funcional auditado:** `b34734f4536bf46703cdc6ad70deea9f4d050ce8`
+**Commit inicial auditado en este informe:** `b34734f4536bf46703cdc6ad70deea9f4d050ce8`
+**Commit candidato final certificado:** `0099f7a4bea7bb083d0dcf99a9b5d764e87c7aab`
 **Fecha:** 2026-11-25
+
+El diagnóstico y las conclusiones que siguen reflejan intentos anteriores y se conservan como historial. El addendum REL-02A.13.2C al final actualiza el dictamen de la suite acumulada y del benchmark; no certifica GitHub real.
 
 ## Resumen
 
@@ -185,7 +188,7 @@ Matriz de cancelación (requisito de 13 ventanas): Queued explícito, credencial
 
 Según los resultados manuales entregados, build Release (8 proyectos), las 170 pruebas anteriores, React build/lint y el model check de EF Core finalizaron correctamente; no hubo cambios de código ni migraciones en esta actualización documental. `git diff --check` se ejecuta al registrar este addendum. La evidencia de `has-pending-model-changes` permanece correspondiente a la corrida documentada; no se volvió a ejecutar EF. React Doctor sigue pendiente por DNS y es auxiliar no bloqueante.
 
-**Dictamen actualizado: PARCIAL.** Está aprobada la suite manual acumulada y el benchmark durable sintético, además de la cobertura de migraciones/seguridad indicada. No se satisface el criterio de cierre porque los seis crashes del worker y las 13 ventanas de cancelación no se implementaron/probaron. Para cerrar, el siguiente paso autorizado debe añadir un harness estrictamente Testing-only y ejecutar procesos hijo con SQLite temporal, completar barreras deterministas de cancelación y obtener TRX nuevo sobre el commit candidato. No usar SQLite Personal, GitHub real ni credenciales.
+**Dictamen previo a REL-02A.13.2C: PARCIAL.** Está aprobada la suite manual acumulada y el benchmark durable sintético, además de la cobertura de migraciones/seguridad indicada. No se satisfacía el criterio de cierre porque los seis crashes del worker y las 13 ventanas de cancelación no se habían ejecutado en la regresión acumulada. Este estado fue superado por el addendum final REL-02A.13.2C. No usar SQLite Personal, GitHub real ni credenciales.
 
 ## Addendum REL-02A.13.2A — recuperación abrupta del worker
 
@@ -204,3 +207,15 @@ La regresión focal completa de cancelación pasó 15/15 en 33 s; la integració
 El worker ahora señaliza cancelación antes de persistir `CancelRequested`, de modo que una escritura SQLite bloqueada puede observar la cancelación. El servicio limpia el change tracker y recarga el run durable antes de guardar el estado terminal; cualquier transacción EF aún expuesta se revierte sin token cancelable. El apagado marca la cola como no disponible y rechaza nuevos enqueues antes de persistirlos. Los hooks y callbacks para configurar el host solo están disponibles en Testing (los overrides de configuración se restringen a Development/Testing).
 
 El build Release y `git diff --check` del cierre se registran en el informe específico `REL-02A.13.2B-github-cancellation-certification.md`. La suite completa y benchmark continúan diferidos a REL-02A.13.2C. Dictamen de esta actividad: **COMPLETO para CANCEL-01 a CANCEL-13**; no implica certificación de GitHub real, UI visual ni suite acumulada.
+
+### Addendum REL-02A.13.2C — cierre de regresión acumulada
+
+En el commit candidato `0099f7a4bea7bb083d0dcf99a9b5d764e87c7aab`, la ejecución de PowerShell normal aprobó build Release (0 warnings/errores), UnitTests 41/41, Launcher.Tests 4/4, IntegrationTests 143/143 excluyendo únicamente el benchmark durable, y benchmark separado 1/1. La suite acumulada contiene CRASH-01..06, CANCEL-01..13 y pruebas de migraciones/WAL/recuperación. No se sumaron ejecuciones históricas. Los TRX y tiempos se documentan en `docs/verification/REL-02A.13.2C-github-final-regression.md`.
+
+El benchmark completó 276 repositorios simulados/8 fallos, 3 repeticiones en concurrencias 1/2/3/5; cada repetición hizo 277 requests y persistió 276 repositorios/804 items con integridad SQLite y FK válidas. Las medianas actuales superan a las históricas en 20,4–56,8 %. La tarea no define SLO de latencia; no se atribuye causa ni se marca fallo funcional únicamente por la variación temporal. Se conserva concurrencia predeterminada 3 y se registra el aumento como señal de rendimiento a seguir.
+
+El model check no encontró cambios pendientes; el conteo fuente de migraciones es 19. `npm run build`, `npm run lint` y la auditoría NuGet finalizaron correctamente. React Doctor y `npm audit` no pudieron acceder a `registry.npmjs.org` por `ENOTFOUND`; React Doctor queda auxiliar pendiente. No se usaron GitHub real, credenciales ni SQLite Personal. `main` y `develop` permanecen intactas.
+
+El escaneo de patrones solo encontró el literal de una cabecera PEM en el informe histórico de distribución (sin material de clave) y el canario sintético de redacción dentro del fake de GitHub en pruebas. No hay tokens o claves reales en la evidencia añadida.
+
+**Dictamen final REL-02A.13.2C: COMPLETO para el motor bajo GitHub simulado y SQLite temporal.** La certificación real de GitHub y la revisión visual reservada para REL-02A.14B permanecen fuera de este dictamen.

@@ -204,7 +204,15 @@ Por tanto el plan técnico de durabilidad/cancelación no se considera cerrado. 
 | Cancelación/crash | Matriz de 13 ventanas y proceso hijo A–F sin certificación completa. | Añadir/señalizar pruebas deterministas en la rama solo si una ejecución normal permite validarlas; no sustituir con evidencia STAB de SQLite. |
 | Migración | Evidencia focal histórica A.13.1 4/4 desde 14/16/17; no repetida en A.13.2. | Confirmar desde PowerShell normal el salto acumulado y rechazo de esquema más nuevo. |
 
-El bloqueo actual es de certificación, no una autorización para ampliar funcionalidad. No cambiar dependencias ni concurrencia hasta contar con mediciones reproducibles. Dictamen: **PARCIAL**.
+El bloqueo documentado antes de REL-02A.13.2C era de certificación, no una autorización para ampliar funcionalidad. El addendum final registra la regresión acumulada completada.
+
+### Addendum REL-02A.13.2C — certificación acumulada completada
+
+El candidato `0099f7a4bea7bb083d0dcf99a9b5d764e87c7aab` pasó Build Release, UnitTests (41/41), Launcher.Tests (4/4), IntegrationTests (143/143, excluyendo únicamente el benchmark durable) y benchmark separado (1/1). El benchmark verificó 276 repositorios, 8 fallos simulados, 804 items, 277 requests por repetición y persistencia terminal/integridad SQLite para concurrencias 1, 2, 3 y 5. La suite acumulada contiene CRASH-01..06, CANCEL-01..13 y los escenarios de migración/WAL. Ver `docs/verification/REL-02A.13.2C-github-final-regression.md`.
+
+Las medianas actuales son 63.446, 65.777, 75.505 y 69.496 ms, 22,6 %, 20,4 %, 56,8 % y 38,3 % mayores que las medianas históricas. Las métricas funcionales, solicitudes, concurrencia efectiva, conteos e integridad satisfacen las aserciones. No se obtuvo perfil CPU/disco ni hay umbral temporal aprobado, por lo que el aumento se registra como riesgo observado, sin atribuir causa ni cambiar el valor predeterminado 3. No se realizan optimizaciones en este cierre.
+
+**Estado REL-02A.13.2C: COMPLETO** para certificación local simulada; no cubre GitHub real, permisos efectivos ni UI visual.
 
 ### Addendum REL-02A.13.2A — pruebas de crash de worker
 

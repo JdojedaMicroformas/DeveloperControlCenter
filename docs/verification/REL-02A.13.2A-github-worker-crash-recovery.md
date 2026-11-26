@@ -1,8 +1,8 @@
 # REL-02A.13.2A — GitHub worker crash recovery
 
-**Dictamen: PARCIAL**  
-**Rama:** `feature/REL-02-integrations-certification`  
-**Base revisada:** `2f6d673e742d15e0d07ee82bd1bb7abf5e532578`  
+**Dictamen: PARCIAL**
+**Rama:** `feature/REL-02-integrations-certification`
+**Base revisada:** `2f6d673e742d15e0d07ee82bd1bb7abf5e532578`
 **Fecha:** 2026-11-25
 
 ## Implementación de prueba

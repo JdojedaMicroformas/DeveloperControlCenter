@@ -82,7 +82,14 @@ try {
         throw 'npm ci unexpectedly changed package-lock.json.'
     }
     Invoke-CheckedCommand -Name 'npm' -Arguments @('run', 'build')
-    Invoke-CheckedCommand -Name 'npm' -Arguments @('run', 'lint')
+    $lintSources = @(Get-ChildItem -LiteralPath (Join-Path $frontendDirectory 'src') -File -Recurse |
+        Where-Object { $_.Extension -in @('.js', '.jsx', '.ts', '.tsx') } |
+        ForEach-Object { $_.FullName })
+    if ($lintSources.Count -eq 0) {
+        throw 'React lint did not find JavaScript or TypeScript source files.'
+    }
+    $lintArguments = @('run', 'lint', '--') + $lintSources
+    Invoke-CheckedCommand -Name 'npm' -Arguments $lintArguments
 
     Pop-Location
     $frontendLocationPushed = $false

@@ -82,6 +82,7 @@ try {
         throw 'npm ci unexpectedly changed package-lock.json.'
     }
     Invoke-CheckedCommand -Name 'npm' -Arguments @('run', 'build')
+    Invoke-CheckedCommand -Name 'npm' -Arguments @('run', 'lint')
 
     Pop-Location
     $frontendLocationPushed = $false
@@ -294,6 +295,7 @@ Si DCC no inicia, conserva el mensaje de error y consulta el log local. No borre
         sha256 = $archiveHash
         npmCi = [bool](-not $SkipNpmCi)
         reactBuild = 'passed'
+        reactLint = 'passed'
         dotnetPublish = 'passed'
         npmAudit = $NpmAuditStatus
         nugetAudit = $NuGetAuditStatus

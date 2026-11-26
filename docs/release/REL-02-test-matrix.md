@@ -254,3 +254,9 @@ Ejecución manual en PowerShell normal, commit candidato `0099f7a4bea7bb083d0dcf
 | npm audit y React Doctor | BLOQUEADO | Infraestructura de registro npm inaccesible; continúan las limitaciones registradas en REL-02A.13.2C. |
 
 **Dictamen REL-02A.14A: BLOQUEADO por restauración npm en el entorno de construcción.** El informe detallado está en `docs/verification/REL-02A.14A-portable-candidate.md`. No equivale a un defecto del código ni a una certificación del paquete; REL-02A.14B no se inició.
+
+### Consolidación manual posterior
+
+La fila bloqueada anterior registra el intento inicial del sandbox y queda superada por la construcción manual limpia en PowerShell normal de Windows. npm ping PONG, `npm ci`, React build/lint y publish win-x64 pasaron; la fuente del paquete coincide byte por byte con un `git archive` independiente del commit `f180adf`. El ZIP 0.1.3 de SHA-256 `756CF6FA…01B1C5CC` pasó extracción, metadatos e inspección de seguridad; npm audit JSON v2 informó cero vulnerabilidades. El manifest original conserva `npmAudit=blocked`, complementado por la auditoría posterior documentada en el informe.
+
+**Dictamen consolidado REL-02A.14A: APTO PARA CERTIFICACIÓN CON RESTRICCIONES.** React Doctor no verificado por ENOTFOUND desde este entorno; el ZIP no se ejecutó. Continúan pendientes GitHub real, certificación visual/runtime 14B, migración Personal y la señal de latencia del benchmark (+20.4% a +56.8%, sin causa demostrada).

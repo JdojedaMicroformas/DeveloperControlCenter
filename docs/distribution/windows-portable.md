@@ -16,25 +16,25 @@ El equipo de compilación sí requiere .NET SDK 10, Node.js/npm y dependencias d
 Desde la raíz del repositorio:
 
 ```powershell
-.\scripts\Publish-PortableWindows.ps1 -Version 0.1.3
+.\scripts\Publish-PortableWindows.ps1 -Version 0.1.4
 ```
 
 El script compila React en Production, restaura los paquetes del launcher para `win-x64`, publica Release autocontenido, genera el README y manifiesto del paquete, comprueba los archivos/activos y crea:
 
 ```text
-.artifacts/distribution/DeveloperControlCenter-win-x64-0.1.3.zip
+.artifacts/distribution/DeveloperControlCenter-win-x64-0.1.4.zip
 ```
 
 Al final imprime el SHA-256 del ZIP. Si ya existe un ZIP con esa versión, el script falla para evitar sobrescribirlo. Para compilar sin restaurar de nuevo npm en una máquina sin conectividad, usa `-SkipNpmCi`; ese modo requiere que `src/frontend/node_modules` ya contenga las dependencias compatibles con el lockfile.
 
-Para un snapshot de código que no tenga `.git` (por ejemplo, uno creado con `git archive`), proporciona la revisión fuente explícitamente: `-SourceCommit e5ad31e`. El script valida que sea un identificador hexadecimal de commit. En un checkout normal omite esa opción y el manifiesto registra el `HEAD` actual.
+Para un snapshot de código que no tenga `.git` (por ejemplo, uno creado con `git archive`), proporciona el SHA exacto de la revisión fuente con `-SourceCommit` y la rama con `-SourceBranch`. En un checkout normal se pueden omitir ambos parámetros y el manifiesto registra el `HEAD` y la rama actual.
 
 El paquete contiene una carpeta raíz `DeveloperControlCenter/`, el launcher, las dependencias runtime de Windows, `appsettings.json`, `appsettings.Production.json`, `wwwroot/`, `README.md` y `build-info.json`. `appsettings.Development.json` se excluye de la distribución. El empaquetador elimina PDB y rechaza bases SQLite, sidecars, logs, archivos de entorno y archivos comunes de claves/secretos.
 
 ## Primera ejecución
 
 1. Calcula o consulta el SHA-256 antes de distribuir el ZIP.
-2. Extrae el archivo completo a una carpeta de usuario, por ejemplo `C:\Tools\DeveloperControlCenter\0.1.3`. No ejecutes el launcher desde dentro del ZIP.
+2. Extrae el archivo completo a una carpeta de usuario, por ejemplo `C:\Tools\DeveloperControlCenter\0.1.4`. No ejecutes el launcher desde dentro del ZIP.
 3. Inicia `DeveloperControlCenter.Launcher.exe`.
 4. Confirma que el navegador abre `http://127.0.0.1:5191/` y que la interfaz carga.
 5. Usa el icono de bandeja para volver a abrir DCC o elegir **Salir**.
@@ -56,6 +56,10 @@ La versión 0.1.2 usa 14 migraciones y 0.1.3 usa 19. Antes de iniciar 0.1.3, cie
 Extrae 0.1.3 en una carpeta nueva y conserva la carpeta 0.1.2. La ruta de Personal y el identificador `DeveloperControlCenter:GitHubApp:{installationId}` de Windows Credential Manager no cambian. Los datos GitHub de repositorios existentes conservan su identidad; el monitoreo persistente de repositorios recién descubiertos determina qué repositorios entran en la sincronización normal.
 
 Después de que 0.1.3 migre la base a 19 migraciones, no abras esa misma base con 0.1.2. Para revertir, cierra DCC y ejecuta 0.1.2 con un backup compatible creado antes de la migración, restaurado deliberadamente a una ruta nueva/configuración compatible. Conserva la base migrada y el backup original; no se restaura ni se borra nada automáticamente.
+
+### Actualización 0.1.3 a 0.1.4
+
+La versión 0.1.4 conserva las 19 migraciones de 0.1.3 e incorpora una corrección a la promoción segura del esquema SQLite. Cierra DCC y valida un backup consistente antes de actualizar. Extrae 0.1.4 en una carpeta nueva; la ruta de Personal, la configuración local y los identificadores de Credential Manager permanecen iguales. La base de 19 migraciones puede volver a ser abierta por 0.1.3 si necesitas rollback del binario; conserva el backup y la carpeta 0.1.4 hasta verificar la recuperación. No se restaura ninguna base automáticamente.
 
 ## Actualización manual
 

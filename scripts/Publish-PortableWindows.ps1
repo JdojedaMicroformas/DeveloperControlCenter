@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [ValidatePattern('^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$')]
-    [string]$Version = '0.1.0',
+    [string]$Version = '0.1.4',
 
     [string]$OutputDirectory,
 
@@ -163,9 +163,9 @@ Este paquete incluye el runtime de .NET y no requiere Visual Studio, .NET SDK, N
 
 Consulta `PORTABLE-GUIDE.md` para respaldo, actualización y recuperación. Las notas de esta versión están en `RELEASE-NOTES.md`.
 
-## Actualización desde 0.1.2
+## Actualización desde 0.1.2 o 0.1.3
 
-La versión 0.1.3 incluye 19 migraciones SQLite frente a las 14 de 0.1.2. Antes de actualizar, cierra DCC y crea/verifica un backup SQLite consistente. La aplicación conserva la ubicación de datos y la entrada de Windows Credential Manager. Una vez migrada la base, no abras esa misma base con 0.1.2, que no conoce el esquema nuevo. Para volver a 0.1.2, detén DCC y usa la versión anterior junto con una copia compatible previa a la migración, siguiendo la guía; no se restaura automáticamente.
+La versión $Version conserva el esquema de 19 migraciones de 0.1.3; 0.1.2 solo conoce 14. Antes de actualizar, cierra DCC y crea/verifica un backup SQLite consistente. La aplicación conserva la ubicación de datos y la entrada de Windows Credential Manager. No abras una base migrada a 19 con 0.1.2. Para volver a 0.1.3, cierra DCC y conserva la base y el backup; si necesitas volver a 0.1.2, usa una copia compatible anterior a la migración siguiendo la guía. Nunca se restaura automáticamente.
 
 ## Datos locales
 
@@ -178,7 +178,11 @@ Si DCC no inicia, conserva el mensaje de error y consulta el log local. No borre
     Set-Content -LiteralPath (Join-Path $packageRoot 'README.md') -Value $readme -Encoding UTF8
 
     Copy-Item -LiteralPath (Join-Path $repositoryRoot 'docs\distribution\windows-portable.md') -Destination (Join-Path $packageRoot 'PORTABLE-GUIDE.md')
-    Copy-Item -LiteralPath (Join-Path $repositoryRoot 'docs\release\RELEASE-NOTES-0.1.3.md') -Destination (Join-Path $packageRoot 'RELEASE-NOTES.md')
+    $releaseNotesPath = Join-Path $repositoryRoot "docs\release\RELEASE-NOTES-$Version.md"
+    if (-not (Test-Path -LiteralPath $releaseNotesPath -PathType Leaf)) {
+        throw "Version-specific release notes are missing: RELEASE-NOTES-$Version.md"
+    }
+    Copy-Item -LiteralPath $releaseNotesPath -Destination (Join-Path $packageRoot 'RELEASE-NOTES.md')
 
     if ([string]::IsNullOrWhiteSpace($SourceCommit)) {
         $gitCommitOutput = & git -C $repositoryRoot rev-parse --short HEAD 2>$null

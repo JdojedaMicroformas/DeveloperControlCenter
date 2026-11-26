@@ -56,13 +56,15 @@ Los schedulers Jira, alertas y GitHub esperan `HostReadiness` antes del trabajo 
 
 ## Inspección SQLite y reproducción
 
-No se instaló `sqlite3.exe` ni se abrió la base original. Para obtener evidencia independiente se preparó un harness local bajo `.artifacts/rel-02a-14b/diagnostic-harness/` que carga el ensamblado `DeveloperControlCenter.Api.dll` del ZIP 0.1.3, crea una copia de una fixture nueva mediante la API online de backup y llama el inicializador real. El harness compila en Release con **0 advertencias y 0 errores**. No se ejecutó contra la base original ni se ejecutó aún en PowerShell normal.
+No se instaló `sqlite3.exe` ni se abrió la base original. El runner se ejecutó desde PowerShell normal y creó una fixture nueva con el paquete 0.1.2; el usuario seleccionó Exit desde la bandeja. El harness Microsoft.Data.Sqlite abrió esa fixture en modo lectura y pasó sus aserciones previas de integrity=`ok`, cero violaciones FK y 14 migraciones (los valores no llegaron a guardarse en el resumen debido al error siguiente).
 
-El runner `.artifacts/rel-02a-14b/Run-MigrationPromotionDiagnostic.ps1` crea una nueva fixture iniciando el ZIP 0.1.2, registra un proyecto sintético, espera el cierre manual desde bandeja, comprueba puerto/lock y pide al harness inspeccionar una copia. Incluye SHA-256 de ambos ZIP y una consulta de propietarios de archivos con Windows Restart Manager antes de inventariar hashes del incidente. No detiene procesos ni reutiliza la SQLite original. El runner no se pudo parsear/ejecutar en el sandbox: PowerShell reportó `InitializeDefaultDrives` del proveedor FileSystem. Su ejecución normal de Windows aún es necesaria.
+El primer harness runtime terminó con `System.TypeLoadException`: buscaba `SqliteDatabaseBackup` en `DeveloperControlCenter.Api`, aunque el tipo está en `DeveloperControlCenter.Infrastructure`. Ocurrió después de las aserciones sobre la fixture y antes de crear la copia online o invocar las migraciones 0.1.3. Por tanto, esta corrida **no reprodujo ni volvió a intentar** la promoción del incidente.
+
+Se corrigió el harness local para cargar el tipo desde el ensamblado Infrastructure del ZIP. El build Release posterior pasó con **0 advertencias y 0 errores**. El siguiente runner crea un GUID nuevo; no reutiliza la fixture que disparó TypeLoadException. El runner consulta propietarios de archivos del incidente con Windows Restart Manager e inventaría metadatos/hash si no detecta owners; no detiene procesos ni abre las bases originales con SQLite. No se compartió un resumen durable de la primera fixture, por lo que se conservan como evidencia únicamente la salida manual recibida y el estado del build corregido.
 
 ## Clasificación y próximos pasos
 
-**Causa: todavía indeterminada.** Evidencia concreta: etapa Promotion y tipos de excepción; no hay stack ni códigos SQLite/Win32 del incidente. La integridad y las migraciones de la fuente, backup y staging del incidente permanecen no verificadas.
+**Causa: todavía indeterminada.** Evidencia concreta: etapa Promotion y tipos de excepción; no hay stack ni códigos SQLite/Win32 del incidente. La integridad y las migraciones de la fuente, backup y staging del incidente permanecen no verificadas. La nueva fixture confirmó el estado de la base 0.1.2 en memoria del harness, pero el resultado no se persistió como artefacto estructurado y no se ejecutó la copia/migración 0.1.3.
 
 1. Ejecutar el runner desde PowerShell normal; aborta si hay DCC/puerto ocupados o si Restart Manager detecta handles sobre el incidente.
 2. Crear una fixture completamente nueva con 0.1.2; confirmar 14 migraciones, integrity/FK, proyecto y cierre limpio con Microsoft.Data.Sqlite.

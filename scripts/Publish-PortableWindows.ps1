@@ -8,7 +8,18 @@ param(
     [switch]$SkipNpmCi,
 
     [ValidatePattern('^[0-9a-fA-F]{7,40}$')]
-    [string]$SourceCommit
+    [string]$SourceCommit,
+
+    [string]$SourceBranch,
+
+    [ValidateSet('passed', 'blocked', 'not-run')]
+    [string]$NpmAuditStatus = 'not-run',
+
+    [ValidateSet('passed', 'blocked', 'not-run')]
+    [string]$NuGetAuditStatus = 'not-run',
+
+    [ValidateSet('passed', 'blocked', 'not-run')]
+    [string]$ReactDoctorStatus = 'not-run'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -47,14 +58,25 @@ $workingRoot = Join-Path $outputRoot ('.dcc-portable-' + [guid]::NewGuid().ToStr
 $packageRoot = Join-Path $workingRoot 'DeveloperControlCenter'
 $null = New-Item -ItemType Directory -Path $packageRoot -Force
 $temporaryArchive = Join-Path $workingRoot $archiveName
+$externalManifestPath = Join-Path $outputRoot "DeveloperControlCenter-win-x64-$Version.manifest.json"
+$shaFilePath = Join-Path $outputRoot "$archiveName.sha256"
+if ((Test-Path -LiteralPath $externalManifestPath) -or (Test-Path -LiteralPath $shaFilePath)) {
+    throw "Refusing to overwrite existing distribution metadata for version $Version."
+}
 $frontendLocationPushed = $false
 
 try {
     Push-Location -LiteralPath $frontendDirectory
     $frontendLocationPushed = $true
 
+    $lockPath = Join-Path $frontendDirectory 'package-lock.json'
+    $lockHashBefore = (Get-FileHash -LiteralPath $lockPath -Algorithm SHA256).Hash
     if (-not $SkipNpmCi) {
         Invoke-CheckedCommand -Name 'npm' -Arguments @('ci')
+    }
+    $lockHashAfterRestore = (Get-FileHash -LiteralPath $lockPath -Algorithm SHA256).Hash
+    if ($lockHashBefore -ne $lockHashAfterRestore) {
+        throw 'npm ci unexpectedly changed package-lock.json.'
     }
     Invoke-CheckedCommand -Name 'npm' -Arguments @('run', 'build')
 
@@ -139,6 +161,12 @@ Ejecuta `DeveloperControlCenter.Launcher.exe`. DCC inicia su API exclusivamente 
 
 Este paquete incluye el runtime de .NET y no requiere Visual Studio, .NET SDK, Node.js, npm, Vite, IIS, Docker ni un servicio de Windows.
 
+Consulta `PORTABLE-GUIDE.md` para respaldo, actualización y recuperación. Las notas de esta versión están en `RELEASE-NOTES.md`.
+
+## Actualización desde 0.1.2
+
+La versión 0.1.3 incluye 19 migraciones SQLite frente a las 14 de 0.1.2. Antes de actualizar, cierra DCC y crea/verifica un backup SQLite consistente. La aplicación conserva la ubicación de datos y la entrada de Windows Credential Manager. Una vez migrada la base, no abras esa misma base con 0.1.2, que no conoce el esquema nuevo. Para volver a 0.1.2, detén DCC y usa la versión anterior junto con una copia compatible previa a la migración, siguiendo la guía; no se restaura automáticamente.
+
 ## Datos locales
 
 La base Personal se guarda en `%LOCALAPPDATA%\DeveloperControlCenter\personal.db`. Los logs locales del launcher se guardan bajo `%LOCALAPPDATA%\DeveloperControlCenter\logs`. No muevas, borres ni copies la base activa mientras DCC esté abierto.
@@ -149,6 +177,9 @@ Si DCC no inicia, conserva el mensaje de error y consulta el log local. No borre
 "@
     Set-Content -LiteralPath (Join-Path $packageRoot 'README.md') -Value $readme -Encoding UTF8
 
+    Copy-Item -LiteralPath (Join-Path $repositoryRoot 'docs\distribution\windows-portable.md') -Destination (Join-Path $packageRoot 'PORTABLE-GUIDE.md')
+    Copy-Item -LiteralPath (Join-Path $repositoryRoot 'docs\release\RELEASE-NOTES-0.1.3.md') -Destination (Join-Path $packageRoot 'RELEASE-NOTES.md')
+
     if ([string]::IsNullOrWhiteSpace($SourceCommit)) {
         $gitCommitOutput = & git -C $repositoryRoot rev-parse --short HEAD 2>$null
         if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace(($gitCommitOutput -join '').Trim())) {
@@ -158,6 +189,15 @@ Si DCC no inicia, conserva el mensaje de error y consulta el log local. No borre
     } else {
         $commit = $SourceCommit.ToLowerInvariant()
     }
+    if ([string]::IsNullOrWhiteSpace($SourceBranch)) {
+        $gitBranchOutput = & git -C $repositoryRoot branch --show-current 2>$null
+        if ($LASTEXITCODE -eq 0) { $SourceBranch = ($gitBranchOutput -join '').Trim() }
+    }
+    if ([string]::IsNullOrWhiteSpace($SourceBranch)) {
+        throw 'SourceBranch is required when packaging a source snapshot without Git metadata.'
+    }
+    $sdkVersion = (& dotnet --version).Trim()
+    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($sdkVersion)) { throw 'Could not determine the .NET SDK version.' }
     $manifest = [ordered]@{
         product = 'Developer Control Center'
         version = $Version
@@ -165,6 +205,9 @@ Si DCC no inicia, conserva el mensaje de error y consulta el log local. No borre
         selfContained = $true
         configuration = 'Release'
         sourceCommit = $commit
+        sourceBranch = $SourceBranch
+        sdkVersion = $sdkVersion
+        generatedAtUtc = [DateTime]::UtcNow.ToString('O')
         databaseIncluded = $false
     }
     $manifest | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $packageRoot 'build-info.json') -Encoding UTF8
@@ -199,14 +242,17 @@ Si DCC no inicia, conserva el mensaje de error y consulta el log local. No borre
             'DeveloperControlCenter/DeveloperControlCenter.Launcher.exe',
             'DeveloperControlCenter/appsettings.Production.json',
             'DeveloperControlCenter/wwwroot/index.html',
-            'DeveloperControlCenter/README.md'
+            'DeveloperControlCenter/README.md',
+            'DeveloperControlCenter/PORTABLE-GUIDE.md',
+            'DeveloperControlCenter/RELEASE-NOTES.md',
+            'DeveloperControlCenter/build-info.json'
         )) {
             if ($zipEntries -notcontains $requiredEntry) {
                 throw "ZIP is missing required entry: $requiredEntry"
             }
         }
         foreach ($entry in $zipEntries) {
-            if ($entry -match '(?i)(^|/)([^/]+\.db(?:-[^/]*)?|[^/]+\.sqlite(?:3)?|[^/]+\.log|[^/]+\.pem|[^/]+\.pfx|[^/]+\.p12|[^/]+\.key|\.env(?:\..*)?|secrets\.json)$') {
+            if ($entry -match '(?i)(^|/)([^/]+\.db(?:-[^/]*)?|[^/]+\.sqlite(?:3)?|[^/]+\.log|[^/]+\.pem|[^/]+\.pfx|[^/]+\.p12|[^/]+\.key|\.env(?:\..*)?|secrets\.json|[^/]+\.trx|testhost\.exe|[^/]+\.Tests\.dll)$') {
                 throw "ZIP contains a prohibited file entry: $entry"
             }
         }
@@ -217,6 +263,35 @@ Si DCC no inicia, conserva el mensaje de error y consulta el log local. No borre
 
     Move-Item -LiteralPath $temporaryArchive -Destination $archivePath
 
+    $archiveHash = (Get-FileHash -LiteralPath $archivePath -Algorithm SHA256).Hash
+    $archiveInfo = Get-Item -LiteralPath $archivePath
+    $zipForCount = [System.IO.Compression.ZipFile]::OpenRead($archivePath)
+    try { $entryCount = $zipForCount.Entries.Count } finally { $zipForCount.Dispose() }
+    $distributionManifest = [ordered]@{
+        product = 'Developer Control Center'
+        version = $Version
+        fileName = $archiveName
+        sourceCommit = $commit
+        sourceBranch = $SourceBranch
+        sdkVersion = $sdkVersion
+        runtimeIdentifier = 'win-x64'
+        selfContained = $true
+        configuration = 'Release'
+        generatedAtUtc = [DateTime]::UtcNow.ToString('O')
+        sizeBytes = $archiveInfo.Length
+        fileCount = $entryCount
+        sha256 = $archiveHash
+        npmCi = [bool](-not $SkipNpmCi)
+        reactBuild = 'passed'
+        dotnetPublish = 'passed'
+        npmAudit = $NpmAuditStatus
+        nugetAudit = $NuGetAuditStatus
+        reactDoctor = $ReactDoctorStatus
+        databaseIncluded = $false
+    }
+    $distributionManifest | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $externalManifestPath -Encoding UTF8
+    Set-Content -LiteralPath $shaFilePath -Value "$archiveHash  $archiveName" -Encoding ASCII
+
     $resolvedOutputRoot = [System.IO.Path]::GetFullPath($outputRoot).TrimEnd('\') + '\'
     $resolvedWorkingRoot = [System.IO.Path]::GetFullPath($workingRoot)
     if (-not $resolvedWorkingRoot.StartsWith($resolvedOutputRoot, [System.StringComparison]::OrdinalIgnoreCase) -or
@@ -225,10 +300,11 @@ Si DCC no inicia, conserva el mensaje de error y consulta el log local. No borre
     }
     Remove-Item -LiteralPath $resolvedWorkingRoot -Recurse -Force
 
-    $archiveHash = (Get-FileHash -LiteralPath $archivePath -Algorithm SHA256).Hash
     Write-Host "Portable package: $archivePath"
     Write-Host "SHA-256: $archiveHash"
     Write-Host "Source commit: $commit"
+    Write-Host "Manifest: $externalManifestPath"
+    Write-Host "SHA-256 file: $shaFilePath"
 }
 finally {
     if ($frontendLocationPushed) {

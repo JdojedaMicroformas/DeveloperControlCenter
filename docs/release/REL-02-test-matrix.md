@@ -350,3 +350,17 @@ Se documentó en `docs/verification/REL-02A.14B.2-migration-promotion-fix.md` y 
 | Riesgos funcionales conocidos | REGISTRADOS | Cancelación SQLite intermitente sin causa demostrada; benchmark durable por encima de referencia; certificación corporativa GitHub pendiente. |
 
 **Dictamen REL-02A.14B.4: COMPLETO. APTO PARA CERTIFICACIÓN PORTABLE 0.1.4.** No equivale a certificación funcional del launcher ni a aprobación de distribución definitiva. Informe: `docs/verification/REL-02A.14B.4-portable-candidate.md`.
+
+## REL-02A.14B.5 — runtime portable 0.1.4
+
+| Escenario | Estado | Evidencia |
+|---|---|---|
+| Preflight: rama, limpieza, hashes y extracción | APROBADO | HEAD inicial `8ed85fd`; hashes 0.1.2 y 0.1.4 coinciden con los autorizados; ambos ZIP extraídos fuera de la instalación. No había instancia Personal ni listener 5191 al inicio. |
+| PORT-01 SQLite nueva | PARCIAL | Ejecutable 0.1.4 del ZIP creó la SQLite temporal. Diagnóstico de runtime reportó `hostReady=true`, listener `127.0.0.1:5191` y lock adquirido. Microsoft.Data.Sqlite en modo lectura: integrity `ok`, FK 0, 19 migraciones, 0 proyectos. El HTTP externo no pudo comprobarse desde esta sesión. |
+| Control de loopback entre procesos | BLOQUEO DE ENTORNO | `curl.exe` no conectó al launcher (curl 7). El mismo cliente tampoco conectó al TcpListener de control iniciado en PowerShell. Esto no prueba defecto ni disponibilidad HTTP de DCC. |
+| PORT-02 persistencia | NO EJECUTADO | Sin HTTP no fue posible crear proyecto sintético ni validar ID tras reinicio. |
+| PORT-03/03B migración y promoción | NO EJECUTADO | No se inició el ciclo 0.1.2→0.1.4 ni se reprodujo condición WAL/SHM. Sidecars de los intentos temporales se conservaron. |
+| PORT-04 rollback, PORT-05 seguridad/ciclo de vida, PORT-06 visual | NO EJECUTADO / NO CERTIFICADO | Requieren HTTP y/o sesión interactiva; Computer Use se interrumpió con Escape. |
+| Repetición manual | PREPARADA | `.artifacts/rel-02a-14b-5/Run-PortableCertification.ps1`; evidencia local del agente en `.artifacts/rel-02a-14b-5/evidence/`. Requiere ejecutar en PowerShell normal. |
+
+**Dictamen REL-02A.14B.5: PARCIAL.** No apto todavía para actualizar la instalación Personal. Informe: `docs/verification/REL-02A.14B.5-portable-runtime-certification.md`.

@@ -23,3 +23,9 @@ Una base migrada a 19 no debe abrirse con 0.1.2. 0.1.3 conoce el esquema 19 de 0
 - El benchmark durable de 276 repositorios había mostrado latencias superiores a la referencia histórica; no se repitió en esta corrección porque el motor de sincronización no cambió. La causa del riesgo de rendimiento sigue sin determinarse.
 - La ejecución de cancelación SQLite fue intermitente durante la certificación acumulada; se documentaron tanto los fallos iniciales como las ejecuciones posteriores aprobadas. No se atribuye una causa sin evidencia.
 - Este archivo describe un candidato para certificación portable. No constituye aprobación de distribución ni certificación de ejecución del ZIP.
+
+## Auditorías del candidato
+
+Auditorías manuales posteriores a la generación, sobre la fuente del commit `1e8f55d41034b2b68602e92d3248530d9b45c481`: `npm audit --json` terminó con exit code 0 y cero vulnerabilidades (informativas, bajas, moderadas, altas o críticas); `dotnet list package --vulnerable --include-transitive` terminó con exit code 0, auditó ocho proyectos y no reportó paquetes vulnerables. Los archivos JSON redactables, sus stderr vacíos y la comparación del grafo `win-x64` se conservan en `.artifacts/rel-02a-14b-4/manual/` y se resumen en el manifest externo del candidato.
+
+React Doctor permanece bloqueado por conectividad al registro npm. La auditoría no ejecutó el launcher; la certificación del runtime portable continúa pendiente. El ZIP ya generado no se modificó ni reconstruyó después de estas auditorías; el manifest externo registra el resultado posterior y preserva el SHA-256 del artefacto.

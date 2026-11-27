@@ -335,3 +335,18 @@ Se documentó en `docs/verification/REL-02A.14B.2-migration-promotion-fix.md` y 
 | Dependencias y seguridad de datos | APROBADO | No cambió el grafo npm respecto a 0.1.3; no se añadieron migraciones. Fixtures temporales; SQLite Personal y bases originales del incidente no utilizadas. |
 
 **Dictamen REL-02A.14B.3: COMPLETO. APTO PARA GENERAR CANDIDATO PORTABLE 0.1.4.** Este dictamen aprueba la generación del candidato, no la certificación o publicación del ZIP. Informe: `docs/verification/REL-02A.14B.3-migration-fix-regression.md`.
+
+## REL-02A.14B.4 — candidato portable 0.1.4
+
+| Escenario | Estado | Evidencia |
+|---|---|---|
+| Candidato reproducible desde snapshot limpio | APROBADO | Commit fuente `1e8f55d41034b2b68602e92d3248530d9b45c481`; `npm ci`, React build/lint, restore y publish self-contained win-x64 exit 0. `package-lock.json` intacto. |
+| npm audit | APROBADO | Exit 0; 0 vulnerabilidades de todos los niveles; 97 dependencias del reporte y 98 entradas del lock incluyendo raíz. Evidencia JSON y hash registrados en manifest externo. |
+| NuGet audit | APROBADO | Exit 0; ocho proyectos con transitive, fuente nuget.org, cero vulnerabilidades reportadas. El grafo de cinco proyectos publish no añadió IDs de paquete exclusivos en el target win-x64. |
+| ZIP, manifest y contenido | APROBADO estáticamente | 436 entradas; 66,073,705 bytes; SHA-256 `73D7240859D2F9862D8F45162C0C7F00CD258F59CF0B8B32E1499B1244E261FE`; versión 0.1.4.0 y runtime 10.0.13. Sin archivos prohibidos ni coincidencias de secretos; ZIP no ejecutado. |
+| Versiones anteriores | APROBADO | ZIP 0.1.2 y 0.1.3 conservan sus SHA certificados. |
+| React Doctor | BLOQUEADO | Estado real conservado por conectividad al registro npm. |
+| Ejecución del launcher portable | PENDIENTE | No se ejecutó; requiere certificación portable posterior. |
+| Riesgos funcionales conocidos | REGISTRADOS | Cancelación SQLite intermitente sin causa demostrada; benchmark durable por encima de referencia; certificación corporativa GitHub pendiente. |
+
+**Dictamen REL-02A.14B.4: COMPLETO. APTO PARA CERTIFICACIÓN PORTABLE 0.1.4.** No equivale a certificación funcional del launcher ni a aprobación de distribución definitiva. Informe: `docs/verification/REL-02A.14B.4-portable-candidate.md`.

@@ -357,10 +357,11 @@ Se documentó en `docs/verification/REL-02A.14B.2-migration-promotion-fix.md` y 
 |---|---|---|
 | Preflight: rama, limpieza, hashes y extracción | APROBADO | HEAD inicial `8ed85fd`; hashes 0.1.2 y 0.1.4 coinciden con los autorizados; ambos ZIP extraídos fuera de la instalación. No había instancia Personal ni listener 5191 al inicio. |
 | PORT-01 SQLite nueva | PARCIAL | Ejecutable 0.1.4 del ZIP creó la SQLite temporal. Diagnóstico de runtime reportó `hostReady=true`, listener `127.0.0.1:5191` y lock adquirido. Microsoft.Data.Sqlite en modo lectura: integrity `ok`, FK 0, 19 migraciones, 0 proyectos. El HTTP externo no pudo comprobarse desde esta sesión. |
-| Control de loopback entre procesos | BLOQUEO DE ENTORNO | `curl.exe` no conectó al launcher (curl 7). El mismo cliente tampoco conectó al TcpListener de control iniciado en PowerShell. Esto no prueba defecto ni disponibilidad HTTP de DCC. |
-| PORT-02 persistencia | NO EJECUTADO | Sin HTTP no fue posible crear proyecto sintético ni validar ID tras reinicio. |
-| PORT-03/03B migración y promoción | NO EJECUTADO | No se inició el ciclo 0.1.2→0.1.4 ni se reprodujo condición WAL/SHM. Sidecars de los intentos temporales se conservaron. |
-| PORT-04 rollback, PORT-05 seguridad/ciclo de vida, PORT-06 visual | NO EJECUTADO / NO CERTIFICADO | Requieren HTTP y/o sesión interactiva; Computer Use se interrumpió con Escape. |
-| Repetición manual | PREPARADA | `.artifacts/rel-02a-14b-5/Run-PortableCertification.ps1`; evidencia local del agente en `.artifacts/rel-02a-14b-5/evidence/`. Requiere ejecutar en PowerShell normal. |
+| HTTP real del ZIP 0.1.2 | APROBADO | PowerShell normal: `/health`, `/`, asset JS y `/api/projects/` HTTP 200; POST proyecto HTTP 201; Exit normal, `shutdown-complete`, puerto y lock liberados. |
+| PORT-02 persistencia | PARCIAL | Seed creó ID `7d938545-610b-4dc1-b106-8408646709d1`; la reinicialización 0.1.2 y recuperación tras reinicio aún no se ejecutaron. |
+| PORT-03 seed/backup 14 | PARCIAL | 14 migraciones, integrity `ok`, FK 0 y un proyecto confirmados con Microsoft.Data.Sqlite helper de solo lectura. El helper generó además una copia online independiente con integridad/FK y el mismo ID; hash de esa copia `3E3B0B2949E8F814C7F1624196825FF086874FDD9181E0120167C17D09FB96C9`. Aún falta el backup producido dentro del runner y el upgrade 0.1.4. |
+| PORT-01/PORT-03 migración y promoción 0.1.4 | PENDIENTE | El primer runner se detuvo en su verificador PowerShell después del seed; no llegó a iniciar 0.1.4. El verificador fue corregido para .NET helper aislado. |
+| PORT-03B/PORT-04/PORT-05/PORT-06 | NO EJECUTADO / NO CERTIFICADO | Sidecars/upgrade fixture, compatibilidad/rollback, Host/Origin/segunda instancia y revisión visual pendientes. |
+| Repetición con seed reutilizable | PREPARADA | `.artifacts/rel-02a-14b-5/Run-PortableCertification.ps1`; recibe `-ExistingSeedDatabasePath` para clonar el fixture anterior mediante Online Backup sin modificarlo ni repetir el seed. Evidencia local en `.artifacts/rel-02a-14b-5/evidence/agent-session/`. |
 
 **Dictamen REL-02A.14B.5: PARCIAL.** No apto todavía para actualizar la instalación Personal. Informe: `docs/verification/REL-02A.14B.5-portable-runtime-certification.md`.

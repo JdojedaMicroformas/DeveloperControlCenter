@@ -1,6 +1,6 @@
 # REL-02A.14B.5 — Certificación funcional del paquete portable 0.1.4
 
-**Dictamen:** PARCIAL — ejecución normal de Windows iniciada; migración a 0.1.4 y escenarios restantes pendientes.
+**Dictamen:** PARCIAL — instalación nueva, reapertura y actualización 14→19 en fixture aislado aprobadas manualmente; escenarios restantes pendientes.
 
 **Rama:** `feature/REL-02-integrations-certification`
 
@@ -67,7 +67,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "C:\Desarrollo\Developer
 
 `ExecutionPolicy` se aplica solo a ese proceso. No cambies la política global. Esta variante solo abre la base fuente en lectura y la clona a una carpeta GUID nueva por Online Backup API; no la sobrescribe ni elimina. El script pide cerrar cada launcher desde **Exit** en la bandeja; no uses `Stop-Process`. Al terminar, comparte el `summary.json` y `launcher-startup.jsonl` redactado de la nueva carpeta de evidencia. PORT-03B, PORT-04, PORT-05 y la revisión visual seguirán pendientes; el script no los declara aprobados.
 
-## Riesgos y cierre
+## Riesgos y cierre (estado antes de la repetición manual)
 
 - La certificación portable no queda aprobada: el seed 0.1.2 sí tuvo HTTP real, pero faltan upgrade, rollback, cierre/reapertura completo y revisión visual.
 - El fallo confirmado fue del adaptador SQLite in-process en PowerShell 5.1; se reemplazó por un helper .NET aislado y el helper ya pasó una lectura de verificación real.
@@ -75,4 +75,27 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "C:\Desarrollo\Developer
 - Los hashes de ZIP se mantienen; no se generó paquete nuevo.
 - No se repitieron las 196 pruebas ni el benchmark.
 
-**REL-02A.14B.5: PARCIAL.** No es apto todavía para actualizar la instalación Personal a 0.1.4. Se requiere completar escenarios en PowerShell normal de Windows y aportar sus evidencias antes de reclasificar.
+**REL-02A.14B.5: PARCIAL.** La instalación nueva, reapertura y actualización de un fixture aislado están aprobadas para los escenarios ejecutados. No es apto todavía para actualizar la instalación Personal a 0.1.4; PORT-03B, PORT-04, pruebas negativas de seguridad PORT-05 y revisión visual PORT-06 requieren evidencia.
+
+## Repetición manual de instalación, reapertura y actualización
+
+El usuario ejecutó el runner corregido desde PowerShell normal de Windows el 27/11/2026. La evidencia se archivó en `.artifacts/rel-02a-14b-5/evidence-2f40ef7a6e924b4495113feb286c9f36/`; el resumen original permanece también bajo `%TEMP%\DCC-REL-02A-14B-2f40ef7a6e924b4495113feb286c9f36\summary.json`. Se conservaron las bases temporales. No se utilizó SQLite Personal ni credenciales.
+
+El runner verificó nuevamente los SHA-256 autorizados de 0.1.2 (`BB5A17CB8B3D6DBB572E621C8AA85343597CD0B1B0137C4E02982C364DF6EA39`, 434 entradas) y 0.1.4 (`73D7240859D2F9862D8F45162C0C7F00CD258F59CF0B8B32E1499B1244E261FE`, 436 entradas). Clonó mediante SQLite Online Backup API el fixture seed de 0.1.2, sin modificar la fuente: 14 migraciones y un proyecto con ID `7d938545-610b-4dc1-b106-8408646709d1`. El backup comprobado tuvo SHA-256 `3E3B0B2949E8F814C7F1624196825FF086874FDD9181E0120167C17D09FB96C9`, `integrity_check=ok` y cero filas en `foreign_key_check`.
+
+| Escenario | Estado | Evidencia de esta corrida |
+|---|---|---|
+| PORT-01 — instalación nueva 0.1.4 | APROBADO | Listener `127.0.0.1:5191`; `/health`, `/`, asset JS y `/api/projects/` respondieron HTTP 200 desde otro proceso. Proyecto sintético creado por HTTP 201 (`5abb7848-e2ba-41ac-bf2b-c9bba8225554`). Cierre normal por Exit; `shutdown-complete`, puerto y lock liberados. SQLite: integridad `ok`, FK 0, 19 migraciones y un proyecto con el ID esperado. |
+| PORT-02 — reapertura 0.1.4 | APROBADO | Misma base temporal; HTTP 200 en health/UI/JS/API y proyecto recuperado con ID `5abb7848-e2ba-41ac-bf2b-c9bba8225554`. Cierre normal; SQLite íntegra (19 migraciones, FK 0, un proyecto). |
+| PORT-03 — actualización 0.1.2→0.1.4 | APROBADO en fixture aislado | Fixture de 14 migraciones abierto con 0.1.4; readiness y endpoints HTTP 200. El proyecto conservó el ID `7d938545-610b-4dc1-b106-8408646709d1`. El esquema terminó en 19 migraciones; integrity `ok`, FK 0 y un proyecto. Backup Online conservado. |
+| PORT-03 — reapertura después de promoción | APROBADO | DCC 0.1.4 reabrió la misma base promovida, devolvió HTTP 200 y recuperó el mismo proyecto. Cierre normal, puerto/lock liberados; 19 migraciones, integridad `ok`, FK 0. |
+| PORT-03B — estado de borde WAL/SHM requerido | NO VERIFICADO | La corrida probó Online Backup y migración/promoción, pero no demuestra por sí sola el escenario específico de sidecars requerido. |
+| PORT-04 — rechazo por esquema más nuevo y reversión compatible a 0.1.2 | NO EJECUTADO | No se intentó abrir la base de 19 migraciones con 0.1.2 ni validar la ruta de recuperación compatible. |
+| PORT-05 — Host/Origin y segunda instancia | NO EJECUTADO | Los registros acreditan readiness loopback y cierres de las instancias probadas; no acreditan solicitudes negativas Host/Origin ni una segunda instancia. |
+| PORT-06 — revisión visual completa de React | NO CERTIFICADO | HTTP confirma HTML y JS, no navegación visual por dashboard/módulos ni consola del navegador. |
+
+El resumen y los logs registran cuatro procesos (PID 62388, 60420, 33268 y 76104), cada uno con readiness en `127.0.0.1:5191`; las cuatro fases reportaron Exit normal, `shutdown-complete`, puerto libre y lock liberado. Una comprobación posterior en esta sesión no encontró proceso `DeveloperControlCenter.Launcher` ni listener en 5191. El runner terminó con `PARTIAL_PENDING_SQLITE_AND_VISUAL_CHECKS`; ese rótulo quedó obsoleto respecto a SQLite porque esta repetición ya realizó sus comprobaciones independientes.
+
+El primer intento del harness se detuvo al cargar Microsoft.Data.Sqlite en Windows PowerShell 5.1; ocurrió después del cierre limpio de DCC y no demuestra fallo del producto. La variante corregida usa un helper .NET 10 aislado y completó las secuencias anteriores. No hubo fallo funcional en los escenarios HTTP/SQLite ejecutados.
+
+**Dictamen actualizado REL-02A.14B.5: PARCIAL.** La instalación nueva, reapertura y actualización del fixture aislado están certificadas funcionalmente para los escenarios ejecutados. PORT-03B, PORT-04, Host/Origin, segunda instancia y la revisión visual completa continúan pendientes.

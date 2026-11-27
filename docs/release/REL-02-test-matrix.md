@@ -365,3 +365,9 @@ Se documentó en `docs/verification/REL-02A.14B.2-migration-promotion-fix.md` y 
 | Repetición con seed reutilizable | PREPARADA | `.artifacts/rel-02a-14b-5/Run-PortableCertification.ps1`; recibe `-ExistingSeedDatabasePath` para clonar el fixture anterior mediante Online Backup sin modificarlo ni repetir el seed. Evidencia local en `.artifacts/rel-02a-14b-5/evidence/agent-session/`. |
 
 **Dictamen REL-02A.14B.5: PARCIAL.** No apto todavía para actualizar la instalación Personal. Informe: `docs/verification/REL-02A.14B.5-portable-runtime-certification.md`.
+
+### Evidencia manual adicional — 27/11/2026
+
+El runner PowerShell normal completó la instalación limpia 0.1.4, reapertura y actualización del fixture 0.1.2→0.1.4. Verificó HTTP 200 en `/health`, `/`, JavaScript y `/api/projects/`; persistencia de los IDs sintéticos; esquema de 14 a 19 migraciones; `integrity_check=ok`, `foreign_key_check=0`; y cierre por Exit con `shutdown-complete`, puerto y lock liberados. El Online Backup API produjo una copia aislada validada (hash `3E3B0B2949E8F814C7F1624196825FF086874FDD9181E0120167C17D09FB96C9`). ZIP hashes 0.1.2 y 0.1.4 volvieron a coincidir con los certificados.
+
+Evidencia: `.artifacts/rel-02a-14b-5/evidence-2f40ef7a6e924b4495113feb286c9f36/summary.json` y `launcher-startup.jsonl`. No se usó SQLite Personal. Continúan NO VERIFICADOS PORT-03B (caso específico de WAL/SHM), PORT-04 (rechazo de esquema más nuevo y reversión compatible), PORT-05 (Host/Origin y segunda instancia) y PORT-06 (inspección visual completa); el dictamen global de 14B.5 permanece PARCIAL.

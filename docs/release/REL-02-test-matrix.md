@@ -371,3 +371,19 @@ Se documentó en `docs/verification/REL-02A.14B.2-migration-promotion-fix.md` y 
 El runner PowerShell normal completó la instalación limpia 0.1.4, reapertura y actualización del fixture 0.1.2→0.1.4. Verificó HTTP 200 en `/health`, `/`, JavaScript y `/api/projects/`; persistencia de los IDs sintéticos; esquema de 14 a 19 migraciones; `integrity_check=ok`, `foreign_key_check=0`; y cierre por Exit con `shutdown-complete`, puerto y lock liberados. El Online Backup API produjo una copia aislada validada (hash `3E3B0B2949E8F814C7F1624196825FF086874FDD9181E0120167C17D09FB96C9`). ZIP hashes 0.1.2 y 0.1.4 volvieron a coincidir con los certificados.
 
 Evidencia: `.artifacts/rel-02a-14b-5/evidence-2f40ef7a6e924b4495113feb286c9f36/summary.json` y `launcher-startup.jsonl`. No se usó SQLite Personal. Continúan NO VERIFICADOS PORT-03B (caso específico de WAL/SHM), PORT-04 (rechazo de esquema más nuevo y reversión compatible), PORT-05 (Host/Origin y segunda instancia) y PORT-06 (inspección visual completa); el dictamen global de 14B.5 permanece PARCIAL.
+
+### Cierre final REL-02A.14B.5 — 27/11/2026
+
+La declaración parcial anterior es una fotografía histórica y queda supersedida por la ejecución manual final, corrida `da2804ea103e494ba9c0215b54b2fcac`, documentada en `docs/verification/REL-02A.14B.5-portable-runtime-certification.md`. El resumen archivado registra 22 verificaciones: 21 `PASS`, una `USER_CONFIRMED` para la inspección visual manual del usuario y cero fallidas.
+
+| Escenario | Estado final | Evidencia resumida |
+|---|---|---|
+| PORT-03B WAL vacío con SHM y transacción confirmada pendiente en WAL | APROBADO | Ambos fixtures SQLite aislados pasaron por promoción 0.1.4, readiness loopback, retención de proyecto, 19 migraciones, integridad `ok`, FK 0 y cierre normal. Para el fixture WAL vacío el helper informó checkpoint `busy=0`, frames `0/0`; para WAL confirmado no se ejecutó checkpoint antes de DCC. |
+| PORT-04A esquema más nuevo | APROBADO | 0.1.2 falló cerrado antes de readiness al detectar 19 migraciones; datos/fingerprint, integrity y FK se conservaron; sin restauración automática. |
+| PORT-04B copia compatible | APROBADO | Backup/copia independiente con hashes coincidentes, 14 migraciones e integridad/FK válidos; 0.1.2 inició y conservó el ID sintético. |
+| PORT-05 seguridad local y segunda instancia | APROBADO | Host no autorizado 400, Origin no autorizado 403 sin cambio de datos, ruta HTTP de shutdown 405; segundo launcher no desplazó al primario. Exit liberó puerto y lock. |
+| PORT-06 revisión visual | APROBADO por confirmación manual | El usuario confirmó revisión de módulos, navegación, estados vacíos, consola, bandeja y opción Open sin errores críticos. No se conserva captura ni exportación de consola. |
+
+Los ZIP probados conservaron los SHA autorizados: 0.1.2 `BB5A17CB8B3D6DBB572E621C8AA85343597CD0B1B0137C4E02982C364DF6EA39`; 0.1.4 `73D7240859D2F9862D8F45162C0C7F00CD258F59CF0B8B32E1499B1244E261FE`. Las bases fueron exclusivas bajo `%TEMP%`; no se accedió a SQLite Personal ni a credenciales o servicios remotos.
+
+**Dictamen final REL-02A.14B.5: COMPLETO.** La certificación portable 0.1.4 está completa para los escenarios definidos; esto no inicia ni autoriza una actualización de la instalación Personal. Riesgos residuales: falta de captura visual adjunta, React Doctor previamente bloqueado por DNS, intermitencia histórica de cancelación SQLite sin causa demostrada, riesgo de rendimiento del benchmark y certificación corporativa GitHub pendiente.

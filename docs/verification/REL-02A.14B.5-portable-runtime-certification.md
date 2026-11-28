@@ -1,6 +1,6 @@
 # REL-02A.14B.5 — Certificación funcional del paquete portable 0.1.4
 
-**Dictamen:** PARCIAL — instalación nueva, reapertura y actualización 14→19 en fixture aislado aprobadas manualmente; escenarios restantes pendientes.
+**Dictamen actual:** COMPLETO — los escenarios pendientes de WAL/SHM, compatibilidad/recuperación, seguridad local y revisión visual fueron cerrados en fixtures aislados con el ZIP portable 0.1.4.
 
 **Rama:** `feature/REL-02-integrations-certification`
 
@@ -22,6 +22,8 @@
 - Las bases temporales y sidecars que resultaron de intentos interrumpidos se conservaron en `.artifacts/rel-02a-14b-4/runtime-cert-65af93bd684944de8c56a46b5fd823fd/`; no se limpiaron ni reutilizaron.
 
 ## Resultados por escenario
+
+> **Nota de cronología:** las tablas y dictámenes parciales de esta sección y de las secciones siguientes documentan el estado de cada intento en su fecha. La sección “Cierre de escenarios pendientes — 27/11/2026” contiene la evidencia final y supersede esas clasificaciones provisionales.
 
 | Escenario | Estado | Evidencia y límites |
 |---|---|---|
@@ -98,4 +100,35 @@ El resumen y los logs registran cuatro procesos (PID 62388, 60420, 33268 y 76104
 
 El primer intento del harness se detuvo al cargar Microsoft.Data.Sqlite en Windows PowerShell 5.1; ocurrió después del cierre limpio de DCC y no demuestra fallo del producto. La variante corregida usa un helper .NET 10 aislado y completó las secuencias anteriores. No hubo fallo funcional en los escenarios HTTP/SQLite ejecutados.
 
-**Dictamen actualizado REL-02A.14B.5: PARCIAL.** La instalación nueva, reapertura y actualización del fixture aislado están certificadas funcionalmente para los escenarios ejecutados. PORT-03B, PORT-04, Host/Origin, segunda instancia y la revisión visual completa continúan pendientes.
+## Cierre de escenarios pendientes — 27/11/2026
+
+**Ejecución:** PowerShell normal de Windows, corrida `da2804ea103e494ba9c0215b54b2fcac`. **Resumen:** `.artifacts/rel-02a-14b-5/pending-da2804ea103e494ba9c0215b54b2fcac/pending-summary.json`; cinco logs de launcher redactados en el mismo directorio. Resultado del runner `PASS_WITH_VISUAL_CONFIRMATION`, 22 verificaciones, 21 `PASS`, una `USER_CONFIRMED`, cero fallidas. La ruta TEMP aislada fue `DCC-REL-02A-14B-PENDING-da2804ea103e494ba9c0215b54b2fcac`. No se leyó ni modificó SQLite Personal ni Credential Manager; no se usaron Jira/GitHub ni servicios remotos.
+
+Los hashes comprobados durante la corrida son 0.1.2 `BB5A17CB8B3D6DBB572E621C8AA85343597CD0B1B0137C4E02982C364DF6EA39` (434 entradas) y 0.1.4 `73D7240859D2F9862D8F45162C0C7F00CD258F59CF0B8B32E1499B1244E261FE` (436 entradas). Un helper .NET 10 separado, construido contra las DLL de la publicación, volvió a abrir las cinco bases finales en modo de solo lectura. Todas dieron `integrity_check=ok`, cero errores FK y un proyecto. Las tres bases migradas (PORT-03B, PORT-03B committed-WAL y PORT-04A) conservaron ID `7D938545-610B-4DC1-B106-8408646709D1`, 19 migraciones y fingerprint lógico idéntico `489A770C09B55A77B51F7BDFFA7F487D1945BE4FAE0FAF21116B1C04D2FFAD62`. PORT-04B conservó el mismo ID y fingerprint de la copia compatible de 14 migraciones. La base PORT-05 contiene un solo proyecto sintético y 19 migraciones.
+
+| Escenario | Estado final | Evidencia |
+|---|---|---|
+| PORT-03B — WAL 0 bytes + SHM presente | **APROBADO** | Se clonó el seed 0.1.2 de 14 migraciones mediante Online Backup. SQLite generó legítimamente un cambio sintético y `wal_checkpoint(TRUNCATE)` reportó antes de terminar el helper `busy=0`, frames `0/0`; quedaron WAL 0 bytes y SHM 32,768 bytes. Se terminó únicamente el helper aislado. Antes de iniciar DCC, las aperturas exclusivas de DB/WAL/SHM pasaron. 0.1.4 respondió HTTP 200 en `/health`, migró/promovió y conservó el ID. Después de Exit: 19 migraciones, integrity `ok`, FK 0, puerto y lock liberados. |
+| PORT-03B — transacción confirmada pendiente en WAL | **APROBADO** | Fixture independiente: WAL 4,152 bytes y SHM 32,768 bytes generados por SQLite, sin checkpoint en el helper y sin handles activos antes de DCC. 0.1.4 alcanzó readiness en loopback; después de Exit se verificaron 19 migraciones, integrity `ok`, FK 0 y el mismo ID. |
+| Checkpoint interno durante promoción 0.1.4 | **APROBADO por resultado de operación; contadores internos no retenidos** | La implementación ejecuta `wal_checkpoint(TRUNCATE)` y aborta si `busy != 0` o hay frames incompletos. En ambas fixtures la promoción terminó, el host alcanzó readiness y el esquema llegó a 19, por lo que el guard no rechazó el checkpoint. Los logs de launcher conservan startup/readiness y cierre, no el mensaje de `ILogger` con los contadores internos de la promoción; no se atribuyen valores internos exactos a ese mensaje. |
+| PORT-04A — esquema 19 abierto con 0.1.2 | **APROBADO** | El 0.1.2 no alcanzó readiness y reportó `startup-failed`, etapa `host-start`, componente `SQLite schema compatibility`, `System.InvalidOperationException`, `hostStarted=false`, `hostReady=false`, seguido de `shutdown-complete`. No hubo respuesta 200 de `/health`; el proceso/puerto terminaron libres. Fingerprint lógico, ID, conteo de proyecto, 19 migraciones e integridad permanecieron iguales. No se restauró automáticamente ningún backup. |
+| PORT-04B — recuperación desde copia compatible de 14 migraciones | **APROBADO** | Backup válido con SHA-256 `3E3B0B2949E8F814C7F1624196825FF086874FDD9181E0120167C17D09FB96C9`; copia independiente con hash coincidente. 0.1.2 respondió HTTP 200 y mantuvo 14 migraciones y el ID/fingerprint del seed. Exit normal, integrity `ok`, FK 0, puerto y lock liberados. La base de 19 migraciones y el backup original no fueron sobrescritos. |
+| PORT-05 — Host no permitido | **APROBADO** | GET con `Host: untrusted.invalid` recibió HTTP 400. |
+| PORT-05 — Origin no permitido | **APROBADO** | POST sintético con Origin externo recibió HTTP 403. El inventario quedó con un proyecto; el host primario siguió respondiendo HTTP 200. |
+| PORT-05 — apagado por HTTP / cierre de host no listo | **APROBADO** | POST `/api/shutdown` devolvió HTTP 405; no existe endpoint mapeado de shutdown en API/launcher. PORT-04A documenta startup no listo y terminación limpia ante esquema incompatible. |
+| PORT-05 — segunda instancia | **APROBADO** | Segundo launcher sobre la misma DB salió sin reemplazar al primario. El PID primario conservó el listener loopback, `/health` 200 y lock exclusivo; al finalizar Exit, puerto/lock se liberaron. |
+| PORT-06 — revisión visual | **APROBADO, confirmación manual del usuario** | El usuario confirmó la revisión solicitada de Dashboard, Proyectos, Inventario, GitHub y catálogo, Monitorización/historial, Jira sin configurar, Despliegues, Catálogo SQL, estados vacíos, navegación, consola del navegador, bandeja y opción Open; confirmó ausencia de errores críticos y salió por Exit. No se conserva captura de pantalla ni exportación de la consola; se registra como confirmación manual, no como inspección automatizada. |
+
+Las instancias de la corrida usaron loopback `127.0.0.1:5191`; el runner comprobó Exit normal, `shutdown-complete`, lock y puerto liberados. La revisión posterior no encontró launcher activo ni listener. No se repitieron las 196 pruebas ni benchmarks, como se autorizó. Se preservaron los ZIP y todas las carpetas de evidencia previas.
+
+### Riesgos residuales
+
+- React Doctor mantiene el estado previo por limitación de conectividad al registro npm.
+- Continúa registrada la intermitencia histórica de cancelación SQLite sin causa demostrada y la señal de rendimiento del benchmark durable.
+- La certificación corporativa real de GitHub permanece pendiente según REL-02A.
+- La revisión visual fue confirmada por el usuario, sin captura visual adjunta; los errores de consola no se exportaron.
+- Los contadores internos del checkpoint de cada arranque no fueron retenidos en los logs de launcher. El guard de código rechaza checkpoint ocupado/incompleto; el host listo y la migración/promoción completa son evidencia de que ambos escenarios pasaron el guard.
+
+**Dictamen final REL-02A.14B.5: COMPLETO. APTO PARA ACTUALIZACIÓN CONTROLADA DE LA INSTALACIÓN PERSONAL A 0.1.4.** Esta certificación no autoriza por sí sola la actualización; la autorización de actualización debe seguir el procedimiento operativo separado y proteger la base Personal con backup consistente.
+
+**Dictamen provisional anterior (superado por la ejecución del 27/11/2026): PARCIAL.** En esa fecha aún estaban pendientes PORT-03B, PORT-04, Host/Origin, segunda instancia y revisión visual. Los resultados se preservan como historial; todos esos escenarios se cerraron en la sección final de este informe.

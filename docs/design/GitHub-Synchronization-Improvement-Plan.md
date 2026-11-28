@@ -214,6 +214,20 @@ Las medianas actuales son 63.446, 65.777, 75.505 y 69.496 ms, 22,6 %, 20,4 %, 56
 
 **Estado REL-02A.13.2C: COMPLETO** para certificación local simulada; no cubre GitHub real, permisos efectivos ni UI visual.
 
+### Addendum REL-02A.14D — evidencia real corporativa y brechas restantes (2026-11-27)
+
+La instalación Personal 0.1.4 autenticó y descubrió 278 repositorios (3 páginas), reintentó selectivamente ocho stale (8/8 recuperados) y sincronizó repetidamente los cinco repositorios que el usuario marcó como monitorizados. Dos runs controlados procesaron 80 items cada uno con 86 requests, 32 diagnósticos y concurrencia observada máxima 3; una tercera ejecución Monitored exitosa aparece en el historial antes del reinicio. La otra instalación GitHub configurada conservó su cache/fingerprints. El usuario confirmó la vista GitHub con ejecuciones exitosas y stale=0, además del Dashboard.
+
+Hallazgos que requieren seguimiento antes de cerrar la certificación corporativa:
+
+1. **Contabilidad de Discovery:** el resumen del run persiste cero requests pese a que el detalle de operación registra tres GET paginados HTTP 200. Priorizar corrección y prueba del agregado, con ejecución focal y no global.
+2. **Completitud de actividad real:** el endpoint de Commit Status respondió 200, pero devolvió cero entradas. Registrar la categoría como no demostrada con datos; no fabricar actividad remota.
+3. **Permisos efectivos:** el acceso privado prueba que la instalación puede leer esos recursos, no que todos los permisos efectivos sean mínimos. Verificar un snapshot de solo lectura de permisos sin cambiar configuración.
+4. **Observabilidad/UI:** las métricas de memoria no capturaron una serie suficiente para medir el pico; la UI no se recorrió exhaustivamente para filtros, progreso, errores y selección individual.
+5. **Validación final Personal:** el API recuperó estado tras reinicio y no había job activo; la inspección SQLite tras el cierre final quedó limitada porque el proceso de herramientas resuelve LocalAppData a un AppContainer distinto. No eludir esta separación.
+
+Resultado: **PARCIAL**. Discovery no avanzó la fecha global; no se sincronizó toda la organización. Ocho HTTP 409 fueron clasificados como `NotApplicable / EmptyRepository`; la causa original de stale sigue desconocida. Ver `docs/verification/REL-02A.14D-github-corporate-final-certification.md`.
+
 ### Addendum REL-02A.13.2A — pruebas de crash de worker
 
 Se añadió un hook de barrera disponible solo en Testing, con implementación no-op por defecto y reemplazo en IntegrationTests. Production no registra ni resuelve el hook. El harness de proceso hijo termina realmente el árbol iniciado por cada prueba y reinicia sobre SQLite temporal. CRASH-01..06 pasan 6/6, incluyendo interrupción con transacción SQLite abierta, recuperación del run persistido, no reanudación remota, preservación de contenido/fecha y ausencia de jobs activos huérfanos. La regresión acumulada en el runner volvió a tener handshake timeout de 90 s en los tres test projects (TRX total 0), por lo que su estado queda NO VERIFICADO. No repetir el benchmark durable. La matriz completa de 13 cancelaciones continúa pendiente para A.13.2B. Dictamen: **PARCIAL** hasta verificar suite acumulada en un runner que complete VSTest; no mezclar ese bloqueo con el resultado focal 6/6.

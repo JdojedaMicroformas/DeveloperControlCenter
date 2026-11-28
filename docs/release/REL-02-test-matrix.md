@@ -401,3 +401,20 @@ Los ZIP probados conservaron los SHA autorizados: 0.1.2 `BB5A17CB8B3D6DBB572E621
 | Pruebas automatizadas y auditorías | NO REPETIDAS | Alcance limitado a operación Personal y persistencia; las suites y auditorías previas conservan sus informes históricos. |
 
 **Dictamen REL-02A.14C: ACTUALIZACIÓN COMPLETADA.** La instalación Personal 0.1.4 inició, migró de forma protegida, conservó la caché, se recuperó después del reinicio y cerró liberando los recursos. La certificación real de Jira y GitHub no cambia con esta actualización. Ver `docs/verification/REL-02A.14C-personal-upgrade.md`.
+
+## REL-02A.14D — certificación corporativa GitHub (2026-11-27)
+
+| Escenario | Resultado | Evidencia |
+|---|---|---|
+| GH-LIVE-01 Test Access | APROBADO | Flujo real HTTP 200, Connected, instalación/organización correctas y 276 repositorios informados; sin inspeccionar secretos. Los permisos efectivos por endpoint no se verificaron independientemente. |
+| GH-LIVE-02 Discovery/paginación | PARCIAL | 278 repositorios disponibles en 3 páginas, sin descarga de actividad ni duplicados. Contradicción: run agregado `HttpRequestCount=0`, diagnóstico de operación `Requests=3`. |
+| GH-LIVE-03 Selección monitorizada | APROBADO con límite visual | Cinco repositorios privados autorizados monitorizados por API; UI mostró `Sync monitored (5)`. El resaltado individual no fue claro para el usuario. |
+| GH-LIVE-04 Sincronización selectiva | APROBADO | Dos runs controlados 5/5; cada uno 80 items, 86 requests, 32 diagnósticos, 0 fallidos; ramas, commits, PR, reviews, checks y workflows con datos. Commit Status respondió 200 sin datos, por lo que sus entradas reales no están certificadas. |
+| GH-LIVE-05 Recuperación stale | APROBADO; causa histórica desconocida | Reintento autorizado solo de los ocho stale: 8/8 recuperados, 35 requests, 33 registros, 12.756 s; stale 0. Ocho HTTP 409 de repositorios vacíos quedaron como `NotApplicable`, no fallidos. |
+| GH-LIVE-06 Idempotencia | APROBADO para dos runs controlados | 80 identidades/payloads estables, cero altas, bajas o duplicados; fecha global sin valor. Un tercer run monitoreado exitoso aparece en el historial, sin atribución confirmada. |
+| GH-LIVE-07 Rendimiento | PARCIAL | Runs controlados 26.804 s y 23.307 s; concurrencia observada hasta 3 y sin retries. Memoria insuficiente para estimar pico. No comparable ni extrapolable a 275–276 repositorios. |
+| GH-LIVE-08 UI | PARCIAL | Confirmación visual manual de GitHub con runs exitosos/stale 0 y Dashboard; no se observó exhaustivamente filtros, progreso, errores, diagnóstico y selección fila a fila. |
+| GH-LIVE-09 Reinicio/persistencia | PARCIAL | Tras reinicio: health/UI/API 200, 278 disponibles, 5 monitorizados, stale 0, historial terminal conservado, sin job activo ni sync automática. SQLite read-only previa al reinicio: integrity ok, FK 0, 19 migraciones, sin duplicados. La integridad directa posterior al cierre final no se repitió por el aislamiento de LocalAppData de la herramienta. Usuario confirmó Exit; el sondeo local no encontró proceso/listener. |
+| GH-LIVE-10 Aislamiento | APROBADO | La segunda instalación conservó repositorio, cuatro items, fingerprints, estado y fecha previos; sin cambios atribuibles a la actividad corporativa. |
+
+**Dictamen REL-02A.14D: PARCIAL.** Autenticación, lectura, selección, sincronización selectiva, recuperación, idempotencia e aislamiento se demostraron. No se cierra la certificación corporativa: discrepancia contable de Discovery, ausencia de datos Commit Status, falta de verificación independiente de permisos efectivos y límites de medición/UI/validación final. No se hizo sync global ni escrituras remotas. Informe: `docs/verification/REL-02A.14D-github-corporate-final-certification.md`.

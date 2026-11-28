@@ -387,3 +387,17 @@ La declaración parcial anterior es una fotografía histórica y queda supersedi
 Los ZIP probados conservaron los SHA autorizados: 0.1.2 `BB5A17CB8B3D6DBB572E621C8AA85343597CD0B1B0137C4E02982C364DF6EA39`; 0.1.4 `73D7240859D2F9862D8F45162C0C7F00CD258F59CF0B8B32E1499B1244E261FE`. Las bases fueron exclusivas bajo `%TEMP%`; no se accedió a SQLite Personal ni a credenciales o servicios remotos.
 
 **Dictamen final REL-02A.14B.5: COMPLETO.** La certificación portable 0.1.4 está completa para los escenarios definidos; esto no inicia ni autoriza una actualización de la instalación Personal. Riesgos residuales: falta de captura visual adjunta, React Doctor previamente bloqueado por DNS, intermitencia histórica de cancelación SQLite sin causa demostrada, riesgo de rendimiento del benchmark y certificación corporativa GitHub pendiente.
+
+## REL-02A.14C — actualización Personal a 0.1.4 (2026-11-27)
+
+| Escenario | Estado | Evidencia |
+|---|---|---|
+| Preflight de instancia, puerto, perfil y ruta Personal | APROBADO | No había launcher/listener; variables de proceso configuradas solo para 0.1.4 apuntaron a la base Personal certificada. Se preservó la instalación 0.1.2. |
+| Respaldo SQLite consistente antes de migrar | APROBADO | Online Backup API; 3,330,048 bytes, SHA-256 registrado en el informe; integrity `ok`, FK 0, 14 migraciones, huella lógica coincidente. El respaldo interno de migración tuvo hash y contenido lógico iguales. |
+| Inicio publicado 0.1.4 y React/API local | APROBADO | Dos arranques del ejecutable extraído; loopback 5191, `/health`, `/` y asset JS HTTP 200. |
+| Migración Personal 14→19 y conservación de datos | APROBADO | SQLite read-only después de cada cierre: integrity `ok`, FK 0, 19 migraciones/61 tablas, 2 instalaciones, 277 repositorios y 5,413 elementos; claves primarias de las cachés estables. |
+| Cierre normal y liberación | APROBADO | Usuario confirmó Exit en ambas aperturas; proceso/listener ausentes, `shutdown-complete`, lock liberado. WAL/SHM ausentes al cierre final. |
+| Credenciales GitHub/Jira | NO VERIFICADO | No se leyeron blobs de Credential Manager ni se hicieron Test Access o sincronizaciones. El esquema del identificador de Credential Manager y las identidades locales persistieron; eso no demuestra autenticación. |
+| Pruebas automatizadas y auditorías | NO REPETIDAS | Alcance limitado a operación Personal y persistencia; las suites y auditorías previas conservan sus informes históricos. |
+
+**Dictamen REL-02A.14C: ACTUALIZACIÓN COMPLETADA.** La instalación Personal 0.1.4 inició, migró de forma protegida, conservó la caché, se recuperó después del reinicio y cerró liberando los recursos. La certificación real de Jira y GitHub no cambia con esta actualización. Ver `docs/verification/REL-02A.14C-personal-upgrade.md`.

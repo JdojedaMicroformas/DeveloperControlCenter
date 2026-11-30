@@ -478,3 +478,15 @@ Evidencia y campañas anteriores conservadas en el [informe 14D.2A](../verificat
 El [informe 14D.3](../verification/REL-02A.14D.3-portable-0.1.5.md) conserva el hash, los resultados y las limitaciones de la certificación.
 
 **Dictamen: PARCIAL.** Pendiente resolver la observación visual antes de calificar el candidato para actualización Personal.
+
+## REL-02A.14D.4 — Actualización Personal 0.1.6
+
+| Escenario | Estado |
+| --- | --- |
+| Candidato 0.1.6 | Build, lint, auditorías de dependencias y revisión visual focal aprobados. |
+| Preflight, respaldo y primer inicio Personal | Aprobados. Respaldo validado, 19 migraciones, HTTP local 200 y caché disponible. |
+| Revisión visual, reinicio y cierre final Personal | Pendientes de confirmación desde la bandeja. |
+| Discovery real | No ejecutado. Requiere autorización independiente. |
+| Certificación GitHub corporativa | Parcial. Permisos efectivos, Commit Status en alcance y rendimiento global equivalente pendientes. |
+
+Ver [informe de actualización Personal](../verification/REL-02A.14D.4-personal-0.1.6-upgrade.md).

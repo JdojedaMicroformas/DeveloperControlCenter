@@ -490,36 +490,17 @@ public sealed class GitHubApplicationService(ControlCenterDbContext database, IG
             FlushAll(); CompleteRun(run, timer); await database.SaveChangesAsync(cancellationToken);
             return new GitHubRecoveryResult(id, run.Id, run.State.ToString(), run.RepositoriesDiscovered, run.RepositoriesSucceeded, run.RepositoriesFailed, itemCount, hasFailures, completedAt, run.SafeMessage);
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException exception) when (cancellationToken.IsCancellationRequested)
         {
-            // A cancelled SaveChanges may leave uncommitted entities tracked even after EF rolls back
-            // its implicit transaction. Discard them before persisting the terminal audit record.
-            if (database.Database.CurrentTransaction is { } activeTransaction)
+            // SaveChanges rolls back its implicit transaction. The queue disposes this scope
+            // before it reloads the committed progress in a separate terminal transaction.
+            lock (attemptsGate)
             {
-                try { await activeTransaction.RollbackAsync(CancellationToken.None); }
-                catch (InvalidOperationException) { /* EF already rolled back its implicit transaction. */ }
+                var discovery = mode == GitHubSyncRunMode.Discovery;
+                throw new GitHubSyncCancellation(run.Id, discovery ? httpRequestCount : 0,
+                    discovery ? attempts.Values.Select(attempt => attempt.ToEntity(run.Id)).ToArray() : [],
+                    exception);
             }
-            database.ChangeTracker.Clear();
-            var persistedRun = await database.GitHubSyncRuns.SingleOrDefaultAsync(item => item.Id == run.Id, CancellationToken.None);
-            if (persistedRun is not null && persistedRun.State == GitHubSyncRunState.Running)
-            {
-                if (_testHook is not null)
-                    await _testHook.ReachAsync(GitHubSyncJobTestPoint.PersistenceCancellationObserved, run.Id, CancellationToken.None);
-                persistedRun.RepositoriesInProgress = 0;
-                persistedRun.RepositoriesPending = 0;
-                persistedRun.RepositoriesCancelled = Math.Max(0, persistedRun.RepositoriesDiscovered - persistedRun.RepositoriesSucceeded - persistedRun.RepositoriesFailed - persistedRun.RepositoriesSkipped);
-                persistedRun.CurrentRepositoryId = null;
-                persistedRun.CurrentOperation = null;
-                persistedRun.LastProgressAtUtc = timeProvider.GetUtcNow();
-                persistedRun.RateLimitResetAtUtc = installation.RateLimitResetAtUtc;
-                persistedRun.State = GitHubSyncRunState.Cancelled;
-                persistedRun.SafeMessage = "La sincronización fue cancelada.";
-                persistedRun.CompletedAtUtc = timeProvider.GetUtcNow();
-                persistedRun.DurationMilliseconds = (long)timer.Elapsed.TotalMilliseconds;
-                if (mode == GitHubSyncRunMode.Discovery) StageDiscoveryMetrics(persistedRun);
-                await database.SaveChangesAsync(CancellationToken.None);
-            }
-            throw;
         }
         catch (DbUpdateException)
         {

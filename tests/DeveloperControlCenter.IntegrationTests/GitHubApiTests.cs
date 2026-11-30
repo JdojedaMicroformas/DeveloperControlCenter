@@ -223,8 +223,10 @@ public sealed class GitHubApiTests
 
         var cancelRequest = fixture.Client.PostAsync($"/api/github/sync-jobs/{jobId}/cancel", null);
         await fixture.Hook.WaitForAsync(GitHubSyncJobTestPoint.PersistenceCancellationObserved, TimeSpan.FromSeconds(15));
-        await using (var release = blocker.CreateCommand()) { release.CommandText = "ROLLBACK"; await release.ExecuteNonQueryAsync(); }
         fixture.Hook.ReleaseAll();
+        await fixture.Hook.WaitForAsync(GitHubSyncJobTestPoint.CancellationPersistenceRetry, TimeSpan.FromSeconds(15));
+        Assert.False(cancelRequest.IsCompleted);
+        await using (var release = blocker.CreateCommand()) { release.CommandText = "ROLLBACK"; await release.ExecuteNonQueryAsync(); }
         using var cancelled = await cancelRequest.WaitAsync(TimeSpan.FromSeconds(15));
         Assert.Equal(HttpStatusCode.NoContent, cancelled.StatusCode);
         await fixture.Hook.WaitForAsync(GitHubSyncJobTestPoint.WorkerCancellationObserved, TimeSpan.FromSeconds(15));
@@ -232,6 +234,7 @@ public sealed class GitHubApiTests
         Assert.Equal(successfulAt, await GetLastSuccessfulSyncAsync(fixture.Client, fixture.InstallationId));
         Assert.Equal(3, await ReadScalarAsync(fixture.DatabasePath, "SELECT COUNT(*) FROM GitHubItems"));
         Assert.Equal("Cancelled", await fixture.WaitForTerminalAsync(jobId));
+        await AssertCancellationPairAsync(fixture.DatabasePath, jobId, "Cancelled", "Cancelled");
         await AssertWorkerDatabaseIntegrityAsync(fixture.DatabasePath);
 
         var followup = await fixture.EnqueueAsync();
@@ -264,10 +267,110 @@ public sealed class GitHubApiTests
         Assert.Equal(3, await ReadScalarAsync(fixture.DatabasePath, "SELECT COUNT(*) FROM GitHubItems"));
         Assert.Equal(0, await ReadScalarAsync(fixture.DatabasePath, "SELECT COUNT(*) FROM GitHubItems WHERE ExternalKey='new-uncommitted'"));
         Assert.Equal("Cancelled", await fixture.WaitForTerminalAsync(jobId));
+        await AssertCancellationPairAsync(fixture.DatabasePath, jobId, "Cancelled", "Cancelled");
         await AssertWorkerDatabaseIntegrityAsync(fixture.DatabasePath);
         fixture.SqliteBarrier.DisableCommitPause();
         var followup = await fixture.EnqueueAsync();
         Assert.Equal("Succeeded", await fixture.WaitForTerminalAsync(followup));
+    }
+
+    [Fact]
+    public async Task CancellationWithPersistentWriterRemainsRecoverableWithoutAcknowledgingSuccess()
+    {
+        string path;
+        Guid jobId;
+        using var commandTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+        await using (var fixture = new CancellationFixture())
+        {
+            path = fixture.DatabasePath;
+            var fingerprint = await GetCacheFingerprintAsync(path);
+            jobId = await fixture.PauseFullBeforeCacheCommitAsync();
+            var cancel = fixture.Client.PostAsync($"/api/github/sync-jobs/{jobId}/cancel", null);
+            await fixture.Hook.WaitForAsync(GitHubSyncJobTestPoint.PersistenceCancellationObserved, TimeSpan.FromSeconds(15));
+            await using var blocker = new Microsoft.Data.Sqlite.SqliteConnection(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder
+                { DataSource = path, Pooling = false, DefaultTimeout = 5 }.ToString());
+            await blocker.OpenAsync(commandTimeout.Token);
+            await using var writeLease = blocker.BeginTransaction(deferred: false);
+            fixture.Hook.ReleaseAll();
+            using var response = await cancel.WaitAsync(commandTimeout.Token);
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+            await fixture.Hook.WaitForAsync(GitHubSyncJobTestPoint.CancellationFinalizationDeferred, TimeSpan.FromSeconds(15));
+            Assert.Equal(4, fixture.Hook.PersistenceRetries);
+            Assert.Equal("Running", await fixture.JobStateAsync(jobId));
+            await writeLease.RollbackAsync(commandTimeout.Token);
+            Assert.Equal(fingerprint, await GetCacheFingerprintAsync(path));
+            Assert.Equal(0, await ReadScalarAsync(path, "SELECT COUNT(*) FROM GitHubItems WHERE ExternalKey='new-uncommitted'"));
+        }
+
+        var restartedRemote = new FakeRemote();
+        using var restarted = new GitHubApiFactory(path, restartedRemote);
+        using var client = restarted.CreateClient();
+        await AssertCancellationPairAsync(path, jobId, "Interrupted", "Interrupted");
+        Assert.Equal(0, restartedRemote.RequestCount);
+        Assert.Equal(0, await ReadScalarAsync(path, "SELECT COUNT(*) FROM GitHubSyncJobs WHERE State IN (0,1,2)"));
+        Assert.Equal(0, await ReadScalarAsync(path, "SELECT COUNT(*) FROM GitHubSyncRuns WHERE State=0"));
+        Assert.Equal(3, await ReadScalarAsync(path, "SELECT COUNT(*) FROM GitHubItems"));
+        await AssertWorkerDatabaseIntegrityAsync(path);
+    }
+
+    [Fact]
+    public async Task CancellationTerminalCommitFailureRollsBackBothRowsBeforeRetry()
+    {
+        await using var fixture = new CancellationFixture();
+        fixture.CommitBarrier.RejectTerminalCommitOnce();
+        fixture.Hook.PausePersistenceRetry = true;
+        var jobId = await fixture.PauseFullBeforeCacheCommitAsync();
+        var cancel = fixture.Client.PostAsync($"/api/github/sync-jobs/{jobId}/cancel", null);
+        await fixture.Hook.WaitForAsync(GitHubSyncJobTestPoint.PersistenceCancellationObserved, TimeSpan.FromSeconds(15));
+        fixture.Hook.ReleaseAll();
+
+        await fixture.Hook.WaitForAsync(GitHubSyncJobTestPoint.CancellationPersistenceRetry, TimeSpan.FromSeconds(15));
+        Assert.True(fixture.CommitBarrier.TerminalCommitRejected);
+        Assert.Equal(0, await ReadScalarAsync(fixture.DatabasePath, "SELECT COUNT(*) FROM GitHubSyncRuns WHERE State=4"));
+        Assert.Equal(0, await ReadScalarAsync(fixture.DatabasePath, "SELECT COUNT(*) FROM GitHubSyncJobs WHERE State=6"));
+        fixture.Hook.ReleaseRetry();
+        using var response = await cancel.WaitAsync(TimeSpan.FromSeconds(15));
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        Assert.Equal("Cancelled", await fixture.WaitForTerminalAsync(jobId));
+        await AssertCancellationPairAsync(fixture.DatabasePath, jobId, "Cancelled", "Cancelled");
+        Assert.Equal(0, await ReadScalarAsync(fixture.DatabasePath, "SELECT COUNT(*) FROM GitHubItems WHERE ExternalKey='new-uncommitted'"));
+        await AssertWorkerDatabaseIntegrityAsync(fixture.DatabasePath);
+    }
+
+    [Fact]
+    public async Task ConcurrentCancellationRecordsOneOutcomeAndLateRequestConflicts()
+    {
+        await using var fixture = new CancellationFixture();
+        var jobId = await fixture.PauseFullBeforeCacheCommitAsync();
+        var first = fixture.Client.PostAsync($"/api/github/sync-jobs/{jobId}/cancel", null);
+        await fixture.Hook.WaitForAsync(GitHubSyncJobTestPoint.PersistenceCancellationObserved, TimeSpan.FromSeconds(15));
+        var second = fixture.Client.PostAsync($"/api/github/sync-jobs/{jobId}/cancel", null);
+        await fixture.Hook.ConcurrentCancellationSignalled.Task.WaitAsync(TimeSpan.FromSeconds(15));
+        fixture.Hook.ReleaseAll();
+        using var firstResponse = await first.WaitAsync(TimeSpan.FromSeconds(15));
+        using var secondResponse = await second.WaitAsync(TimeSpan.FromSeconds(15));
+        Assert.Equal(HttpStatusCode.NoContent, firstResponse.StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, secondResponse.StatusCode);
+        Assert.Equal("Cancelled", await fixture.WaitForTerminalAsync(jobId));
+        await AssertCancellationPairAsync(fixture.DatabasePath, jobId, "Cancelled", "Cancelled");
+
+        using var late = await fixture.Client.PostAsync($"/api/github/sync-jobs/{jobId}/cancel", null);
+        Assert.Equal(HttpStatusCode.Conflict, late.StatusCode);
+        Assert.Equal(1, await ReadScalarAsync(fixture.DatabasePath, "SELECT COUNT(*) FROM GitHubSyncRuns WHERE State=4"));
+        await AssertCancellationPairAsync(fixture.DatabasePath, jobId, "Cancelled", "Cancelled");
+    }
+
+    private static async Task AssertCancellationPairAsync(string path, Guid jobId, string expectedJob, string expectedRun)
+    {
+        await using var database = new ControlCenterDbContext(new DbContextOptionsBuilder<ControlCenterDbContext>()
+            .UseSqlite(TestingSqliteDatabase.ConnectionString(path)).Options);
+        var job = await database.GitHubSyncJobs.AsNoTracking().SingleAsync(item => item.Id == jobId);
+        var run = await database.GitHubSyncRuns.AsNoTracking().SingleAsync(item => item.Id == job.RunId);
+        Assert.Equal(expectedJob, job.State.ToString());
+        Assert.Equal(expectedRun, run.State.ToString());
+        Assert.NotNull(job.CompletedAtUtc);
+        Assert.NotNull(run.CompletedAtUtc);
+        Assert.Equal(run.HttpRequestCount, job.HttpRequestCount);
     }
 
     [Fact]
@@ -352,6 +455,7 @@ public sealed class GitHubApiTests
     [InlineData("TransactionDuringPersistence")]
     [InlineData("ResultsBeforeTerminalUpdate")]
     [InlineData("CancelSignalledBeforePersistence")]
+    [InlineData("CancellationTerminalCommit")]
     public async Task WorkerProcessTerminationAtDurableBoundaryRecoversWithoutAutomaticRetry(string scenario)
     {
         Assert.True(OperatingSystem.IsWindows(), "This child-process recovery test is certified on Windows.");
@@ -373,13 +477,14 @@ public sealed class GitHubApiTests
         {
             Assert.True(child.Start());
             await WaitForFileAsync(signal, child, TimeSpan.FromSeconds(60));
-            if (scenario is "QueuedBeforeWorkerRead" or "RunningBeforeExecution" or "TransactionDuringPersistence") await WaitForFileAsync(jobFile, child, TimeSpan.FromSeconds(30));
+            var useJobFile = scenario is "QueuedBeforeWorkerRead" or "RunningBeforeExecution" or "TransactionDuringPersistence" or "CancellationTerminalCommit";
+            if (useJobFile) await WaitForFileAsync(jobFile, child, TimeSpan.FromSeconds(30));
             Assert.False(child.HasExited, "The child must be alive and blocked at the deterministic worker barrier before termination.");
             child.Kill(entireProcessTree: true);
             await child.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(20));
             Assert.NotEqual(0, child.ExitCode);
 
-            var jobId = Guid.Parse((scenario is "QueuedBeforeWorkerRead" or "RunningBeforeExecution" or "TransactionDuringPersistence" ? await File.ReadAllTextAsync(jobFile) : await File.ReadAllTextAsync(signal)).Trim());
+            var jobId = Guid.Parse((useJobFile ? await File.ReadAllTextAsync(jobFile) : await File.ReadAllTextAsync(signal)).Trim());
             var recoveryRemote = new FakeRemote();
             using var restarted = new GitHubApiFactory(Path.Combine(root, "worker.db"), recoveryRemote);
             using var client = restarted.CreateClient();
@@ -390,15 +495,17 @@ public sealed class GitHubApiTests
             if (scenario == "ResultsBeforeTerminalUpdate") Assert.Equal("Succeeded", state);
             else if (scenario == "CancelSignalledBeforePersistence") Assert.Contains(state, new[] { "Cancelled", "Interrupted" });
             else Assert.Equal("Interrupted", state);
+            if (scenario == "CancellationTerminalCommit")
+                await AssertCancellationPairAsync(Path.Combine(root, "worker.db"), jobId, "Interrupted", "Interrupted");
             Assert.Equal(0, recoveryRemote.RequestCount);
 
             await AssertWorkerDatabaseIntegrityAsync(Path.Combine(root, "worker.db"));
             Assert.Equal(1, await ReadScalarAsync(Path.Combine(root, "worker.db"), "SELECT COUNT(*) FROM GitHubSyncJobs WHERE Id=$id", jobId));
-            Assert.Equal(scenario is "RunningBeforeExecution" or "TransactionDuringPersistence" or "ResultsBeforeTerminalUpdate" or "CancelSignalledBeforePersistence" ? 2 : 1,
+            Assert.Equal(scenario is "RunningBeforeExecution" or "TransactionDuringPersistence" or "ResultsBeforeTerminalUpdate" or "CancelSignalledBeforePersistence" or "CancellationTerminalCommit" ? 2 : 1,
                 await ReadScalarAsync(Path.Combine(root, "worker.db"), "SELECT COUNT(*) FROM GitHubSyncJobs"));
             Assert.Equal(0, await ReadScalarAsync(Path.Combine(root, "worker.db"), "SELECT COUNT(*) FROM GitHubSyncJobs j LEFT JOIN GitHubInstallations i ON i.Id=j.InstallationId WHERE i.Id IS NULL"));
             Assert.Equal(0, await ReadScalarAsync(Path.Combine(root, "worker.db"), "SELECT COUNT(*) FROM GitHubSyncJobs WHERE State IN (0,1,2)"));
-            if (scenario is "RunningBeforeExecution" or "TransactionDuringPersistence" or "ResultsBeforeTerminalUpdate" or "CancelSignalledBeforePersistence")
+            if (scenario is "RunningBeforeExecution" or "TransactionDuringPersistence" or "ResultsBeforeTerminalUpdate" or "CancelSignalledBeforePersistence" or "CancellationTerminalCommit")
             {
                 var installationId = jobJson.RootElement.GetProperty("job").GetProperty("installationId").GetGuid();
                 Assert.Equal(await File.ReadAllTextAsync(Path.Combine(root, "cache.fingerprint")), await GetCacheFingerprintAsync(Path.Combine(root, "worker.db")));
@@ -438,7 +545,7 @@ public sealed class GitHubApiTests
             created.EnsureSuccessStatusCode();
             using var saved = System.Text.Json.JsonDocument.Parse(await created.Content.ReadAsStringAsync());
             installationId = saved.RootElement.GetProperty("id").GetGuid();
-            if (scenario is "RunningBeforeExecution" or "TransactionDuringPersistence" or "ResultsBeforeTerminalUpdate" or "CancelSignalledBeforePersistence")
+            if (scenario is "RunningBeforeExecution" or "TransactionDuringPersistence" or "ResultsBeforeTerminalUpdate" or "CancelSignalledBeforePersistence" or "CancellationTerminalCommit")
             {
                 (await setupClient.PostAsync($"/api/github/installations/{installationId}/sync", null)).EnsureSuccessStatusCode();
                 await File.WriteAllTextAsync(Path.Combine(root, "successful-sync.txt"), (await GetLastSuccessfulSyncAsync(setupClient, installationId))!.Value.ToString("O", System.Globalization.CultureInfo.InvariantCulture));
@@ -446,7 +553,7 @@ public sealed class GitHubApiTests
             }
         }
 
-        if (scenario == "CancelSignalledBeforePersistence")
+        if (scenario is "CancelSignalledBeforePersistence" or "CancellationTerminalCommit")
         {
             remote.RepositoryListEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
             remote.RepositoryListGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -459,11 +566,14 @@ public sealed class GitHubApiTests
             "TransactionDuringPersistence" => (GitHubSyncJobTestPoint?)null,
             "ResultsBeforeTerminalUpdate" => GitHubSyncJobTestPoint.ResultsPersistedBeforeTerminalJobUpdate,
             "CancelSignalledBeforePersistence" => GitHubSyncJobTestPoint.CancellationSignalledBeforePersistence,
+            "CancellationTerminalCommit" => null,
             _ => throw new ArgumentException("Unknown child crash scenario.")
         };
         var hook = point is { } selectedPoint ? new FileWorkerCrashBarrier(selectedPoint, signal) : null;
         var transactionBarrier = scenario == "TransactionDuringPersistence" ? new FileSqliteTransactionCrashBarrier(signal) : null;
-        using var factory = new GitHubApiFactory(databasePath, remote, testHook: hook, keyStore: keys, persistenceInterceptor: transactionBarrier);
+        var terminalBarrier = scenario == "CancellationTerminalCommit" ? new FileCancellationCommitBarrier(signal) : null;
+        using var factory = new GitHubApiFactory(databasePath, remote, testHook: hook, keyStore: keys,
+            persistenceInterceptor: transactionBarrier, secondaryPersistenceInterceptor: terminalBarrier);
         using var client = factory.CreateClient();
         using var accepted = await client.PostAsJsonAsync($"/api/github/installations/{installationId}/sync-jobs/full", new { });
         accepted.EnsureSuccessStatusCode();
@@ -477,7 +587,14 @@ public sealed class GitHubApiTests
             using var cancellation = await client.PostAsync($"/api/github/sync-jobs/{jobId}/cancel", null);
             cancellation.EnsureSuccessStatusCode();
         }
-        if (scenario is not "QueuedBeforeWorkerRead" and not "TransactionDuringPersistence") await hook!.Reached.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        if (scenario == "CancellationTerminalCommit")
+        {
+            await remote.RepositoryListEntered.Task.WaitAsync(TimeSpan.FromSeconds(15));
+            using var cancellation = await client.PostAsync($"/api/github/sync-jobs/{jobId}/cancel", null);
+            cancellation.EnsureSuccessStatusCode();
+        }
+        if (scenario is not "QueuedBeforeWorkerRead" and not "TransactionDuringPersistence" and not "CancellationTerminalCommit")
+            await hook!.Reached.Task.WaitAsync(TimeSpan.FromSeconds(30));
         await Task.Delay(Timeout.InfiniteTimeSpan);
     }
 
@@ -510,8 +627,16 @@ public sealed class GitHubApiTests
         command.CommandText = "PRAGMA integrity_check";
         Assert.Equal("ok", Convert.ToString(await command.ExecuteScalarAsync()));
         command.CommandText = "PRAGMA foreign_key_check";
-        await using var reader = await command.ExecuteReaderAsync();
-        Assert.False(await reader.ReadAsync());
+        await using (var reader = await command.ExecuteReaderAsync())
+            Assert.False(await reader.ReadAsync());
+        command.CommandText = "SELECT COUNT(*) FROM __EFMigrationsHistory";
+        Assert.Equal(19L, Convert.ToInt64(await command.ExecuteScalarAsync()));
+        command.CommandText = """
+            SELECT COUNT(*) FROM (
+                SELECT 1 FROM GitHubItems GROUP BY GitHubRepositoryId, Kind, ExternalKey HAVING COUNT(*) > 1
+                UNION ALL SELECT 1 FROM GitHubSyncJobs GROUP BY InstallationId, IdempotencyKey HAVING COUNT(*) > 1)
+            """;
+        Assert.Equal(0L, Convert.ToInt64(await command.ExecuteScalarAsync()));
     }
 
     private static async Task<long> ReadScalarAsync(string path, string sql, Guid? id = null)
@@ -565,14 +690,25 @@ public sealed class GitHubApiTests
     {
         private readonly ConcurrentDictionary<GitHubSyncJobTestPoint, TaskCompletionSource> _reached = new();
         private readonly TaskCompletionSource _release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _retryRelease = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _signals;
+        private int _persistenceRetries;
+        public bool PausePersistenceRetry { get; set; }
+        public int PersistenceRetries => Volatile.Read(ref _persistenceRetries);
+        public TaskCompletionSource ConcurrentCancellationSignalled { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public Task WaitForAsync(GitHubSyncJobTestPoint point, TimeSpan timeout) => _reached.GetOrAdd(point, static _ => new(TaskCreationOptions.RunContinuationsAsynchronously)).Task.WaitAsync(timeout);
         public void ReleaseAll() => _release.TrySetResult();
+        public void ReleaseRetry() => _retryRelease.TrySetResult();
         public async Task ReachAsync(GitHubSyncJobTestPoint point, Guid jobId, CancellationToken cancellationToken)
         {
-            if (point is not GitHubSyncJobTestPoint.CancellationSignalledBeforePersistence and not GitHubSyncJobTestPoint.PersistenceCancellationObserved and not GitHubSyncJobTestPoint.WorkerCancellationObserved) return;
+            if (point is GitHubSyncJobTestPoint.CancellationSignalledBeforePersistence && Interlocked.Increment(ref _signals) == 2)
+                ConcurrentCancellationSignalled.TrySetResult();
+            if (point is GitHubSyncJobTestPoint.CancellationPersistenceRetry) Interlocked.Increment(ref _persistenceRetries);
             _reached.GetOrAdd(point, static _ => new(TaskCreationOptions.RunContinuationsAsynchronously)).TrySetResult();
             if (point is GitHubSyncJobTestPoint.CancellationSignalledBeforePersistence or GitHubSyncJobTestPoint.PersistenceCancellationObserved)
                 await _release.Task.WaitAsync(cancellationToken);
+            if (point == GitHubSyncJobTestPoint.CancellationPersistenceRetry && PausePersistenceRetry)
+                await _retryRelease.Task.WaitAsync(cancellationToken);
         }
     }
 
@@ -606,9 +742,20 @@ public sealed class GitHubApiTests
 
     private sealed class SqliteCommitCancellationBarrier(SqliteCancellationBarrier commands) : DbTransactionInterceptor
     {
+        private int _rejectTerminalCommit;
+        public bool TerminalCommitRejected { get; private set; }
         public TaskCompletionSource TransactionCommitEntered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public void RejectTerminalCommitOnce() => Volatile.Write(ref _rejectTerminalCommit, 1);
         public override async ValueTask<InterceptionResult> TransactionCommittingAsync(DbTransaction transaction, TransactionEventData eventData, InterceptionResult result, CancellationToken cancellationToken = default)
         {
+            if (Volatile.Read(ref _rejectTerminalCommit) != 0 &&
+                eventData.Context?.ChangeTracker.Entries<GitHubSyncRun>().Any(entry => entry.Entity.State == GitHubSyncRunState.Cancelled) == true &&
+                eventData.Context.ChangeTracker.Entries<GitHubSyncJob>().Any(entry => entry.Entity.State == GitHubSyncJobState.Cancelled) &&
+                Interlocked.Exchange(ref _rejectTerminalCommit, 0) != 0)
+            {
+                TerminalCommitRejected = true;
+                throw new Microsoft.Data.Sqlite.SqliteException("Synthetic BUSY after staging the cancel pair.", 5);
+            }
             if (!commands.TransactionsWithCacheWrites.TryRemove(eventData.TransactionId, out _)) return result;
             TransactionCommitEntered.TrySetResult();
             await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
@@ -653,6 +800,18 @@ public sealed class GitHubApiTests
             using var body = System.Text.Json.JsonDocument.Parse(await response.Content.ReadAsStringAsync());
             return body.RootElement.GetProperty("jobId").GetGuid();
         }
+        public async Task<Guid> PauseFullBeforeCacheCommitAsync()
+        {
+            Remote.AdditionalItems = [new RemoteGitHubItem(GitHubItemKind.Commit, "new-uncommitted", "synthetic", null, "def", "main", null, DateTimeOffset.UtcNow)];
+            Remote.RepositoryItemsEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            Remote.RepositoryItemsGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            SqliteBarrier.EnableCommitPause();
+            var jobId = await EnqueueAsync();
+            await Remote.RepositoryItemsEntered.Task.WaitAsync(TimeSpan.FromSeconds(15));
+            Remote.RepositoryItemsGate.TrySetResult();
+            await CommitBarrier.TransactionCommitEntered.Task.WaitAsync(TimeSpan.FromSeconds(15));
+            return jobId;
+        }
         public async Task<string?> WaitForTerminalAsync(Guid jobId)
         {
             for (var attempt = 0; attempt < 150; attempt++)
@@ -672,11 +831,28 @@ public sealed class GitHubApiTests
         }
         public async ValueTask DisposeAsync()
         {
-            Remote.RepositoryItemsGate?.TrySetResult(); Hook.ReleaseAll();
+            Remote.RepositoryItemsGate?.TrySetResult(); Hook.ReleaseAll(); Hook.ReleaseRetry();
             Client.Dispose(); Factory.Dispose();
             Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
             // VSTest can retain a native SQLite handle until runner teardown on Windows.
             // Preserve only this isolated synthetic fixture instead of failing after assertions pass.
+        }
+    }
+
+    private sealed class FileCancellationCommitBarrier(string signalPath) : DbTransactionInterceptor
+    {
+        public override async ValueTask<InterceptionResult> TransactionCommittingAsync(DbTransaction transaction,
+            TransactionEventData eventData, InterceptionResult result, CancellationToken cancellationToken = default)
+        {
+            if (eventData.Context?.ChangeTracker.Entries<GitHubSyncJob>()
+                    .Any(entry => entry.Entity.State == GitHubSyncJobState.Cancelled) == true &&
+                eventData.Context.ChangeTracker.Entries<GitHubSyncRun>()
+                    .Any(entry => entry.Entity.State == GitHubSyncRunState.Cancelled))
+            {
+                await File.WriteAllTextAsync(signalPath, "cancel pair written before commit", cancellationToken);
+                await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            }
+            return result;
         }
     }
 

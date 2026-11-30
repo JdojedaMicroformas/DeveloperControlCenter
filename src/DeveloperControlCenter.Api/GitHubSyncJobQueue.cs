@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Threading.Channels;
 using DeveloperControlCenter.Application.GitHub;
 using DeveloperControlCenter.Domain;
+using DeveloperControlCenter.Infrastructure.GitHub;
 using DeveloperControlCenter.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 
@@ -19,7 +20,7 @@ public sealed record GitHubSyncJobView(Guid JobId, Guid InstallationId, Guid? Ru
     long? CurrentRepositoryId = null, string? CurrentOperation = null, string? FailureKind = null);
 
 /// <summary>Durably admits jobs in SQLite before returning them to HTTP callers.</summary>
-public sealed class GitHubSyncJobQueue : BackgroundService
+public sealed partial class GitHubSyncJobQueue : BackgroundService
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private readonly Channel<Guid> _channel;
@@ -169,42 +170,6 @@ public sealed class GitHubSyncJobQueue : BackgroundService
         return job is null ? null : ToView(job);
     }
 
-    public async Task<bool> CancelAsync(Guid id, CancellationToken cancellationToken)
-    {
-        await using var database = await _databases.CreateDbContextAsync(cancellationToken);
-        var job = await database.GitHubSyncJobs.SingleOrDefaultAsync(item => item.Id == id, cancellationToken);
-        if (job is null) return false;
-        var now = _clock.GetUtcNow();
-        if (job.State == GitHubSyncJobState.Queued)
-        {
-            var changed = await database.GitHubSyncJobs.Where(item => item.Id == id && item.State == GitHubSyncJobState.Queued)
-                .ExecuteUpdateAsync(update => update.SetProperty(item => item.State, GitHubSyncJobState.Cancelled)
-                    .SetProperty(item => item.CompletedAtUtc, now).SetProperty(item => item.CancellationRequestedAtUtc, now)
-                    .SetProperty(item => item.SafeMessage, "La ejecución fue cancelada antes de iniciar."), cancellationToken);
-            if (changed == 0) return false;
-            ReleaseAdmission(job.InstallationId, id);
-            return true;
-        }
-        if (job.State != GitHubSyncJobState.Running) return false;
-        // The run may already be durably terminal while this queue row is still being
-        // finalized. In that case cancellation is too late and must not be acknowledged.
-        if (job.StartedAtUtc is { } startedAt && await database.GitHubSyncRuns.AnyAsync(run =>
-                run.InstallationId == job.InstallationId && run.StartedAtUtc >= startedAt &&
-                run.State != GitHubSyncRunState.Running, cancellationToken))
-            return false;
-        var cancellation = _cancellations.GetOrAdd(id, static _ => new CancellationTokenSource());
-        await cancellation.CancelAsync();
-        if (_testHook is not null) await _testHook.ReachAsync(GitHubSyncJobTestPoint.CancellationSignalledBeforePersistence, id, cancellationToken);
-        var updated = await database.GitHubSyncJobs.Where(item => item.Id == id && item.State == GitHubSyncJobState.Running)
-            .ExecuteUpdateAsync(update => update.SetProperty(item => item.State, GitHubSyncJobState.CancelRequested)
-                .SetProperty(item => item.CancellationRequestedAtUtc, now)
-                .SetProperty(item => item.LastProgressAtUtc, now), cancellationToken);
-        if (updated != 0) return true;
-        var terminal = await database.GitHubSyncJobs.AsNoTracking().Where(item => item.Id == id)
-            .Select(item => item.State).SingleOrDefaultAsync(cancellationToken);
-        return terminal is GitHubSyncJobState.Cancelled or GitHubSyncJobState.Interrupted;
-    }
-
     public async Task<GitHubSyncJobView> RetryAsync(Guid id, string? idempotencyKey, CancellationToken cancellationToken)
     {
         GitHubSyncJobRequest request;
@@ -243,21 +208,22 @@ public sealed class GitHubSyncJobQueue : BackgroundService
 
     private async Task ProcessAsync(Guid jobId, CancellationToken stoppingToken)
     {
-        await using var database = await _databases.CreateDbContextAsync(stoppingToken);
-        var job = await database.GitHubSyncJobs.SingleOrDefaultAsync(item => item.Id == jobId, stoppingToken);
-        if (job is null || job.State != GitHubSyncJobState.Queued)
+        DateTimeOffset startedAt;
+        GitHubSyncJob? job;
+        await using (var database = await _databases.CreateDbContextAsync(stoppingToken))
         {
-            if (job is not null) ReleaseAdmission(job.InstallationId, job.Id);
-            if (_cancellations.TryRemove(jobId, out var skippedCancellation)) skippedCancellation.Dispose();
-            return;
+            job = await database.GitHubSyncJobs.AsNoTracking().SingleOrDefaultAsync(item => item.Id == jobId, stoppingToken);
+            startedAt = _clock.GetUtcNow();
+            if (job?.State != GitHubSyncJobState.Queued || await database.GitHubSyncJobs
+                    .Where(item => item.Id == jobId && item.State == GitHubSyncJobState.Queued)
+                    .ExecuteUpdateAsync(update => update.SetProperty(item => item.State, GitHubSyncJobState.Running)
+                        .SetProperty(item => item.StartedAtUtc, startedAt).SetProperty(item => item.LastProgressAtUtc, startedAt), stoppingToken) == 0)
+            {
+                if (job is not null) ReleaseAdmission(job.InstallationId, job.Id);
+                if (_cancellations.TryRemove(jobId, out var skippedCancellation)) skippedCancellation.Dispose();
+                return;
+            }
         }
-
-        var startedAt = _clock.GetUtcNow();
-        var transitioned = await database.GitHubSyncJobs.Where(item => item.Id == jobId && item.State == GitHubSyncJobState.Queued)
-            .ExecuteUpdateAsync(update => update.SetProperty(item => item.State, GitHubSyncJobState.Running)
-                .SetProperty(item => item.StartedAtUtc, startedAt).SetProperty(item => item.LastProgressAtUtc, startedAt), stoppingToken);
-        if (transitioned == 0) { ReleaseAdmission(job.InstallationId, job.Id); if (_cancellations.TryRemove(jobId, out var unstartedCancellation)) unstartedCancellation.Dispose(); return; }
-        await database.Entry(job).ReloadAsync(stoppingToken);
 
         using var cancellation = _cancellations.GetOrAdd(jobId, static _ => new CancellationTokenSource());
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken, cancellation.Token);
@@ -265,9 +231,12 @@ public sealed class GitHubSyncJobQueue : BackgroundService
         {
             var request = JsonSerializer.Deserialize<GitHubSyncJobRequest>(job.ScopeJson, JsonOptions)
                 ?? throw new InvalidOperationException("El alcance almacenado de la sincronización no es válido.");
-            using var scope = _scopeFactory.CreateScope();
-            var service = scope.ServiceProvider.GetRequiredService<IGitHubApplicationService>();
-            var result = await ExecuteAsync(service, request, linked.Token);
+            GitHubRecoveryResult result;
+            await using (var scope = _scopeFactory.CreateAsyncScope())
+            {
+                var service = scope.ServiceProvider.GetRequiredService<IGitHubApplicationService>();
+                result = await ExecuteAsync(service, request, linked.Token);
+            }
             if (_testHook is not null) await _testHook.ReachAsync(GitHubSyncJobTestPoint.ResultsPersistedBeforeTerminalJobUpdate, jobId, CancellationToken.None);
             await using var progressDb = await _databases.CreateDbContextAsync(CancellationToken.None);
             var persistedJob = await progressDb.GitHubSyncJobs.SingleAsync(item => item.Id == jobId, CancellationToken.None);
@@ -297,14 +266,9 @@ public sealed class GitHubSyncJobQueue : BackgroundService
             persistedJob.FailureKind = null;
             await progressDb.SaveChangesAsync(CancellationToken.None);
         }
-        catch (OperationCanceledException) when (linked.IsCancellationRequested)
+        catch (OperationCanceledException exception) when (linked.IsCancellationRequested)
         {
-            if (_testHook is not null)
-                await _testHook.ReachAsync(GitHubSyncJobTestPoint.WorkerCancellationObserved, jobId, CancellationToken.None);
-            var interrupted = Volatile.Read(ref _isStopping) != 0;
-            await CompleteFromRunAsync(jobId, interrupted ? GitHubSyncJobState.Interrupted : GitHubSyncJobState.Cancelled,
-                interrupted ? "La aplicación se cerró durante la ejecución." : "La sincronización fue cancelada.",
-                interrupted ? "Interrupted" : "Cancelled");
+            await FinalizeCancellationAsync(jobId, exception as GitHubSyncCancellation);
         }
         catch (Exception exception)
         {
@@ -336,28 +300,30 @@ public sealed class GitHubSyncJobQueue : BackgroundService
         var run = await database.GitHubSyncRuns.AsNoTracking().Where(item => item.InstallationId == job.InstallationId &&
                 item.StartedAtUtc >= (job.StartedAtUtc ?? job.RequestedAtUtc))
             .OrderByDescending(item => item.StartedAtUtc).FirstOrDefaultAsync(CancellationToken.None);
-        if (run is not null)
-        {
-            job.RunId = run.Id;
-            job.RepositoriesDiscovered = run.RepositoriesDiscovered;
-            job.RepositoriesPending = run.RepositoriesPending;
-            job.RepositoriesInProgress = run.RepositoriesInProgress;
-            job.RepositoriesSucceeded = run.RepositoriesSucceeded;
-            job.RepositoriesFailed = run.RepositoriesFailed;
-            job.RepositoriesSkipped = run.RepositoriesSkipped;
-            job.RepositoriesCancelled = run.RepositoriesCancelled;
-            job.HttpRequestCount = run.HttpRequestCount;
-            job.ItemsProcessed = run.ItemsProcessed;
-            job.CurrentRepositoryId = run.CurrentRepositoryId;
-            job.CurrentOperation = run.CurrentOperation;
-            job.RateLimitResetAtUtc = run.RateLimitResetAtUtc;
-        }
+        if (run is not null) CopyRunProgress(job, run);
         job.State = state;
         job.CompletedAtUtc = _clock.GetUtcNow();
         job.LastProgressAtUtc = job.CompletedAtUtc;
         job.SafeMessage = message;
         job.FailureKind = failureKind;
         await database.SaveChangesAsync(CancellationToken.None);
+    }
+
+    private static void CopyRunProgress(GitHubSyncJob job, GitHubSyncRun run)
+    {
+        job.RunId = run.Id;
+        job.RepositoriesDiscovered = run.RepositoriesDiscovered;
+        job.RepositoriesPending = run.RepositoriesPending;
+        job.RepositoriesInProgress = run.RepositoriesInProgress;
+        job.RepositoriesSucceeded = run.RepositoriesSucceeded;
+        job.RepositoriesFailed = run.RepositoriesFailed;
+        job.RepositoriesSkipped = run.RepositoriesSkipped;
+        job.RepositoriesCancelled = run.RepositoriesCancelled;
+        job.HttpRequestCount = run.HttpRequestCount;
+        job.ItemsProcessed = run.ItemsProcessed;
+        job.CurrentRepositoryId = run.CurrentRepositoryId;
+        job.CurrentOperation = run.CurrentOperation;
+        job.RateLimitResetAtUtc = run.RateLimitResetAtUtc;
     }
 
     private void ReleaseAdmission(Guid installationId, Guid jobId)
@@ -437,15 +403,29 @@ public sealed class GitHubSyncJobQueue : BackgroundService
         if (_testHook is not null)
             await _testHook.ReachAsync(GitHubSyncJobTestPoint.QueueStoppingBeforeDrain, Guid.Empty, cancellationToken);
         _channel.Writer.TryComplete();
-        foreach (var cancellation in _cancellations.Values) await cancellation.CancelAsync();
+        foreach (var cancellation in _cancellations.Values)
+        {
+            try { await cancellation.CancelAsync(); }
+            catch (ObjectDisposedException) { /* The worker completed while shutting down. */ }
+        }
         if (_readiness.IsReady)
         {
-            await using var database = await _databases.CreateDbContextAsync(CancellationToken.None);
-            var now = _clock.GetUtcNow();
-            await database.GitHubSyncJobs.Where(job => job.State == GitHubSyncJobState.Queued)
-                .ExecuteUpdateAsync(update => update.SetProperty(job => job.State, GitHubSyncJobState.Interrupted)
-                    .SetProperty(job => job.CompletedAtUtc, now).SetProperty(job => job.LastProgressAtUtc, now)
-                    .SetProperty(job => job.SafeMessage, "La aplicación se cerró antes de completar esta sincronización."), CancellationToken.None);
+            try
+            {
+                await WriteCancellationAsync(async (database, token) =>
+                {
+                    var now = _clock.GetUtcNow();
+                    return await database.GitHubSyncJobs.Where(job => job.State == GitHubSyncJobState.Queued)
+                        .ExecuteUpdateAsync(update => update.SetProperty(job => job.State, GitHubSyncJobState.Interrupted)
+                            .SetProperty(job => job.CompletedAtUtc, now).SetProperty(job => job.LastProgressAtUtc, now)
+                            .SetProperty(job => job.SafeMessage, "La aplicación se cerró antes de completar esta sincronización."), token) != 0;
+                }, Guid.Empty, cancellationToken);
+            }
+            catch (GitHubCancellationPersistenceException exception)
+            {
+                _logger.LogWarning("GitHub shutdown left queued jobs for startup reconciliation. Failure type {FailureType}.",
+                    exception.InnerException?.GetType().Name);
+            }
         }
         else
         {

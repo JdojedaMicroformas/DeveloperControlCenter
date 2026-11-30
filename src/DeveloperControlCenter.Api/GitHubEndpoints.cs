@@ -41,7 +41,17 @@ public static class GitHubEndpoints
             if (job is null) return Results.NoContent();
             return Results.Ok(new { job, progress = await FindJobRunAsync(job, service, ct) });
         });
-        github.MapPost("/sync-jobs/{jobId:guid}/cancel", async (Guid jobId, GitHubSyncJobQueue queue, CancellationToken ct) => await queue.CancelAsync(jobId, ct) ? Results.NoContent() : Results.Conflict(new { message = "La ejecución ya terminó o no existe." }));
+        github.MapPost("/sync-jobs/{jobId:guid}/cancel", async (Guid jobId, GitHubSyncJobQueue queue, CancellationToken ct) =>
+        {
+            try
+            {
+                return await queue.CancelAsync(jobId, ct) ? Results.NoContent() : Results.Conflict(new { message = "La ejecución ya terminó o no existe." });
+            }
+            catch (GitHubCancellationPersistenceException exception)
+            {
+                return Results.Problem(exception.Message, statusCode: StatusCodes.Status503ServiceUnavailable);
+            }
+        });
         github.MapPost("/sync-jobs/{jobId:guid}/retry", async (Guid jobId, GitHubSyncJobQueue queue, HttpRequest httpRequest, CancellationToken ct) =>
         {
             try
@@ -214,7 +224,8 @@ public static class GitHubEndpoints
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            await queue.CancelAsync(accepted.JobId, CancellationToken.None);
+            try { await queue.CancelAsync(accepted.JobId, CancellationToken.None); }
+            catch (GitHubCancellationPersistenceException) { /* The caller already disconnected. */ }
             throw;
         }
 

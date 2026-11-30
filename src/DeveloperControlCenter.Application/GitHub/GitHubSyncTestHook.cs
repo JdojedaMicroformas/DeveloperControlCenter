@@ -10,7 +10,9 @@ public enum GitHubSyncJobTestPoint
     CancellationSignalledBeforePersistence,
     PersistenceCancellationObserved,
     WorkerCancellationObserved,
-    QueueStoppingBeforeDrain
+    QueueStoppingBeforeDrain,
+    CancellationPersistenceRetry,
+    CancellationFinalizationDeferred
 }
 
 public interface IGitHubSyncJobTestHook

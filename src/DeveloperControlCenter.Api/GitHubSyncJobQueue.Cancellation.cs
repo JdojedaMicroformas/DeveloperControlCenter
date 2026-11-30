@@ -19,7 +19,7 @@ public sealed partial class GitHubSyncJobQueue
         var job = await ReadCancellableJobAsync(id, cancellationToken);
         if (job?.State == GitHubSyncJobState.Queued)
         {
-            var cancelledWhileQueued = await WriteCancellationAsync(async (database, token) =>
+            var cancelledWhileQueued = await WriteJobStateAsync(async (database, token) =>
             {
                 var changed = await database.GitHubSyncJobs.Where(item => item.Id == id && item.State == GitHubSyncJobState.Queued)
                     .ExecuteUpdateAsync(update => update.SetProperty(item => item.State, GitHubSyncJobState.Cancelled)
@@ -54,7 +54,7 @@ public sealed partial class GitHubSyncJobQueue
         if (_testHook is not null)
             await _testHook.ReachAsync(GitHubSyncJobTestPoint.CancellationSignalledBeforePersistence, id, cancellationToken);
 
-        return await WriteCancellationAsync(async (database, token) =>
+        return await WriteJobStateAsync(async (database, token) =>
         {
             var current = await database.GitHubSyncJobs.SingleOrDefaultAsync(item => item.Id == id, token);
             if (current is null) return false;
@@ -80,7 +80,7 @@ public sealed partial class GitHubSyncJobQueue
         }
         catch (SqliteException exception) when (exception.SqliteErrorCode is 5 or 6)
         {
-            throw new GitHubCancellationPersistenceException(exception);
+            throw new GitHubSyncStatePersistenceException(exception);
         }
     }
 
@@ -100,7 +100,7 @@ public sealed partial class GitHubSyncJobQueue
                 await _testHook.ReachAsync(GitHubSyncJobTestPoint.WorkerCancellationObserved, jobId, CancellationToken.None);
             }
 
-            await WriteCancellationAsync(async (database, token) =>
+            await WriteJobStateAsync(async (database, token) =>
             {
                 var job = await database.GitHubSyncJobs.SingleAsync(item => item.Id == jobId, token);
                 if (job.State is not (GitHubSyncJobState.Running or GitHubSyncJobState.CancelRequested)) return false;
@@ -148,7 +148,7 @@ public sealed partial class GitHubSyncJobQueue
                 return true;
             }, jobId, CancellationToken.None);
         }
-        catch (GitHubCancellationPersistenceException exception)
+        catch (GitHubSyncStatePersistenceException exception)
         {
             // If storage cannot commit, leave the pair active for startup reconciliation.
             // Writing a terminal Job by itself would make the failed finalization permanent.
@@ -160,8 +160,53 @@ public sealed partial class GitHubSyncJobQueue
         }
     }
 
-    private async Task<bool> WriteCancellationAsync(
-        Func<ControlCenterDbContext, CancellationToken, Task<bool>> write, Guid jobId, CancellationToken caller)
+    private async Task FinalizeResultAsync(Guid jobId, GitHubRecoveryResult result)
+    {
+        try
+        {
+            await WriteJobStateAsync(async (database, token) =>
+            {
+                var job = await database.GitHubSyncJobs.SingleAsync(item => item.Id == jobId, token);
+                if (job.State is not (GitHubSyncJobState.Running or GitHubSyncJobState.CancelRequested)) return false;
+                var run = await database.GitHubSyncRuns.AsNoTracking().Where(item => item.InstallationId == job.InstallationId &&
+                        (result.RunId != Guid.Empty ? item.Id == result.RunId : item.StartedAtUtc >= (job.StartedAtUtc ?? job.RequestedAtUtc)))
+                    .OrderByDescending(item => item.StartedAtUtc).FirstOrDefaultAsync(token);
+                if (run is not null)
+                {
+                    CopyRunProgress(job, run);
+                    job.RateLimitResetAtUtc = await database.GitHubInstallations.AsNoTracking()
+                        .Where(item => item.Id == run.InstallationId).Select(item => item.RateLimitResetAtUtc).SingleOrDefaultAsync(token);
+                }
+                else
+                {
+                    job.RepositoriesDiscovered = result.RepositoriesRequested;
+                    job.RepositoriesSucceeded = result.RepositoriesSucceeded;
+                    job.RepositoriesFailed = result.RepositoriesFailed;
+                    job.ItemsProcessed = result.ItemsProcessed;
+                }
+                job.State = MapState(run?.State.ToString() ?? result.State);
+                job.CompletedAtUtc = _clock.GetUtcNow();
+                job.LastProgressAtUtc = job.CompletedAtUtc;
+                job.CurrentRepositoryId = null;
+                job.CurrentOperation = null;
+                job.SafeMessage = run?.SafeMessage ?? result.Message;
+                job.FailureKind = null;
+                await database.SaveChangesAsync(token);
+                return true;
+            }, null, CancellationToken.None);
+        }
+        catch (GitHubSyncStatePersistenceException exception)
+        {
+            // The run and cache may already be committed. Preserve that result and let startup
+            // project the terminal run into the job instead of manufacturing a failed summary.
+            var sqlite = exception.GetBaseException() as SqliteException;
+            _logger.LogWarning("GitHub job {JobId} result summary deferred to startup reconciliation. Failure type {FailureType}, SQLite code {Code}, extended code {ExtendedCode}.",
+                jobId, exception.InnerException?.GetType().Name, sqlite?.SqliteErrorCode, sqlite?.SqliteExtendedErrorCode);
+        }
+    }
+
+    private async Task<bool> WriteJobStateAsync(
+        Func<ControlCenterDbContext, CancellationToken, Task<bool>> write, Guid? cancellationJobId, CancellationToken caller)
     {
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(caller);
         budget.CancelAfter(CancellationWriteBudget);
@@ -188,9 +233,9 @@ public sealed partial class GitHubSyncJobQueue
                 {
                     original ??= exception;
                     if (attempt >= CancellationWriteAttempts || exception.GetBaseException() is not SqliteException { SqliteErrorCode: 5 })
-                        throw new GitHubCancellationPersistenceException(original);
+                        throw new GitHubSyncStatePersistenceException(original);
 
-                    if (_testHook is not null)
+                    if (_testHook is not null && cancellationJobId is { } jobId)
                         await _testHook.ReachAsync(GitHubSyncJobTestPoint.CancellationPersistenceRetry, jobId, budget.Token);
                     await Task.Delay(TimeSpan.FromMilliseconds(75 * attempt), budget.Token);
                 }
@@ -198,10 +243,10 @@ public sealed partial class GitHubSyncJobQueue
         }
         catch (OperationCanceledException exception) when (!caller.IsCancellationRequested)
         {
-            throw new GitHubCancellationPersistenceException(original ?? exception);
+            throw new GitHubSyncStatePersistenceException(original ?? exception);
         }
     }
 }
 
-public sealed class GitHubCancellationPersistenceException(Exception cause)
-    : Exception("No se pudo confirmar la cancelación en el almacenamiento local.", cause);
+public sealed class GitHubSyncStatePersistenceException(Exception cause)
+    : Exception("No se pudo confirmar el estado en el almacenamiento local.", cause);

@@ -238,33 +238,7 @@ public sealed partial class GitHubSyncJobQueue : BackgroundService
                 result = await ExecuteAsync(service, request, linked.Token);
             }
             if (_testHook is not null) await _testHook.ReachAsync(GitHubSyncJobTestPoint.ResultsPersistedBeforeTerminalJobUpdate, jobId, CancellationToken.None);
-            await using var progressDb = await _databases.CreateDbContextAsync(CancellationToken.None);
-            var persistedJob = await progressDb.GitHubSyncJobs.SingleAsync(item => item.Id == jobId, CancellationToken.None);
-            var run = result.RunId != Guid.Empty
-                ? await progressDb.GitHubSyncRuns.AsNoTracking().SingleOrDefaultAsync(item => item.Id == result.RunId, CancellationToken.None)
-                : await progressDb.GitHubSyncRuns.AsNoTracking().Where(item => item.InstallationId == job.InstallationId && item.StartedAtUtc >= startedAt)
-                    .OrderByDescending(item => item.StartedAtUtc).FirstOrDefaultAsync(CancellationToken.None);
-            persistedJob.RunId = run?.Id;
-            persistedJob.State = MapState(run?.State.ToString() ?? result.State);
-            persistedJob.CompletedAtUtc = _clock.GetUtcNow();
-            persistedJob.RepositoriesDiscovered = run?.RepositoriesDiscovered ?? result.RepositoriesRequested;
-            persistedJob.RepositoriesPending = run?.RepositoriesPending ?? 0;
-            persistedJob.RepositoriesInProgress = run?.RepositoriesInProgress ?? 0;
-            persistedJob.RepositoriesSucceeded = run?.RepositoriesSucceeded ?? result.RepositoriesSucceeded;
-            persistedJob.RepositoriesFailed = run?.RepositoriesFailed ?? result.RepositoriesFailed;
-            persistedJob.RepositoriesSkipped = run?.RepositoriesSkipped ?? 0;
-            persistedJob.RepositoriesCancelled = run?.RepositoriesCancelled ?? 0;
-            persistedJob.HttpRequestCount = run?.HttpRequestCount ?? 0;
-            persistedJob.ItemsProcessed = run?.ItemsProcessed ?? result.ItemsProcessed;
-            persistedJob.LastProgressAtUtc = persistedJob.CompletedAtUtc;
-            persistedJob.RateLimitResetAtUtc = run?.RateLimitResetAtUtc;
-            persistedJob.CurrentRepositoryId = null;
-            persistedJob.CurrentOperation = null;
-            persistedJob.RateLimitResetAtUtc = run is null ? null : await progressDb.GitHubInstallations.AsNoTracking()
-                .Where(item => item.Id == run.InstallationId).Select(item => item.RateLimitResetAtUtc).SingleOrDefaultAsync(CancellationToken.None);
-            persistedJob.SafeMessage = run?.SafeMessage ?? result.Message;
-            persistedJob.FailureKind = null;
-            await progressDb.SaveChangesAsync(CancellationToken.None);
+            await FinalizeResultAsync(jobId, result);
         }
         catch (OperationCanceledException exception) when (linked.IsCancellationRequested)
         {
@@ -413,16 +387,16 @@ public sealed partial class GitHubSyncJobQueue : BackgroundService
             if (!_readiness.IsReady || _activeInstallations.IsEmpty || cancellationToken.IsCancellationRequested) return;
             try
             {
-                await WriteCancellationAsync(async (database, token) =>
+                await WriteJobStateAsync(async (database, token) =>
                 {
                     var now = _clock.GetUtcNow();
                     return await database.GitHubSyncJobs.Where(job => job.State == GitHubSyncJobState.Queued)
                         .ExecuteUpdateAsync(update => update.SetProperty(job => job.State, GitHubSyncJobState.Interrupted)
                             .SetProperty(job => job.CompletedAtUtc, now).SetProperty(job => job.LastProgressAtUtc, now)
                             .SetProperty(job => job.SafeMessage, "La aplicación se cerró antes de completar esta sincronización."), token) != 0;
-                }, Guid.Empty, cancellationToken);
+                }, null, cancellationToken);
             }
-            catch (GitHubCancellationPersistenceException exception)
+            catch (GitHubSyncStatePersistenceException exception)
             {
                 _logger.LogWarning("GitHub shutdown left queued jobs for startup reconciliation. Failure type {FailureType}.",
                     exception.InnerException?.GetType().Name);

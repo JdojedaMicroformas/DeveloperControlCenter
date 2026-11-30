@@ -360,6 +360,21 @@ public sealed class GitHubApiTests
         await AssertCancellationPairAsync(fixture.DatabasePath, jobId, "Cancelled", "Cancelled");
     }
 
+    [Fact]
+    public async Task SuccessfulRunSummaryRetriesBusyWithoutRepeatingRemoteWork()
+    {
+        await using var fixture = new CancellationFixture();
+        fixture.CommitBarrier.RejectTerminalCommitOnce(GitHubSyncJobState.Succeeded);
+        var requestsBefore = fixture.Remote.RequestCount;
+        var jobId = await fixture.EnqueueAsync();
+        Assert.Equal("Succeeded", await fixture.WaitForTerminalAsync(jobId));
+        Assert.True(fixture.CommitBarrier.TerminalCommitRejected);
+        Assert.Equal(2, fixture.Remote.RequestCount - requestsBefore);
+        await AssertCancellationPairAsync(fixture.DatabasePath, jobId, "Succeeded", "Succeeded");
+        Assert.Equal(3, await ReadScalarAsync(fixture.DatabasePath, "SELECT COUNT(*) FROM GitHubItems"));
+        await AssertWorkerDatabaseIntegrityAsync(fixture.DatabasePath);
+    }
+
     private static async Task AssertCancellationPairAsync(string path, Guid jobId, string expectedJob, string expectedRun)
     {
         await using var database = new ControlCenterDbContext(new DbContextOptionsBuilder<ControlCenterDbContext>()
@@ -745,12 +760,15 @@ public sealed class GitHubApiTests
         private int _rejectTerminalCommit;
         public bool TerminalCommitRejected { get; private set; }
         public TaskCompletionSource TransactionCommitEntered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public void RejectTerminalCommitOnce() => Volatile.Write(ref _rejectTerminalCommit, 1);
+        public void RejectTerminalCommitOnce(GitHubSyncJobState state = GitHubSyncJobState.Cancelled) =>
+            Volatile.Write(ref _rejectTerminalCommit, (int)state);
         public override async ValueTask<InterceptionResult> TransactionCommittingAsync(DbTransaction transaction, TransactionEventData eventData, InterceptionResult result, CancellationToken cancellationToken = default)
         {
-            if (Volatile.Read(ref _rejectTerminalCommit) != 0 &&
-                eventData.Context?.ChangeTracker.Entries<GitHubSyncRun>().Any(entry => entry.Entity.State == GitHubSyncRunState.Cancelled) == true &&
-                eventData.Context.ChangeTracker.Entries<GitHubSyncJob>().Any(entry => entry.Entity.State == GitHubSyncJobState.Cancelled) &&
+            var expectedJobState = (GitHubSyncJobState)Volatile.Read(ref _rejectTerminalCommit);
+            if (expectedJobState != GitHubSyncJobState.Queued &&
+                eventData.Context?.ChangeTracker.Entries<GitHubSyncJob>().Any(entry => entry.Entity.State == expectedJobState) == true &&
+                (expectedJobState != GitHubSyncJobState.Cancelled ||
+                 eventData.Context.ChangeTracker.Entries<GitHubSyncRun>().Any(entry => entry.Entity.State == GitHubSyncRunState.Cancelled)) &&
                 Interlocked.Exchange(ref _rejectTerminalCommit, 0) != 0)
             {
                 TerminalCommitRejected = true;

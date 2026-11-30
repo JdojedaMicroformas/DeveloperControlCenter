@@ -403,13 +403,14 @@ public sealed partial class GitHubSyncJobQueue : BackgroundService
         if (_testHook is not null)
             await _testHook.ReachAsync(GitHubSyncJobTestPoint.QueueStoppingBeforeDrain, Guid.Empty, cancellationToken);
         _channel.Writer.TryComplete();
-        foreach (var cancellation in _cancellations.Values)
+        // The linked worker token cancels active work. Drain before touching queued rows so
+        // shutdown bookkeeping does not contend with the worker terminal transactions.
+        await base.StopAsync(cancellationToken);
+        if (ExecuteTask is not { IsCompleted: true }) return;
+
+        try
         {
-            try { await cancellation.CancelAsync(); }
-            catch (ObjectDisposedException) { /* The worker completed while shutting down. */ }
-        }
-        if (_readiness.IsReady)
-        {
+            if (!_readiness.IsReady || _activeInstallations.IsEmpty || cancellationToken.IsCancellationRequested) return;
             try
             {
                 await WriteCancellationAsync(async (database, token) =>
@@ -427,11 +428,12 @@ public sealed partial class GitHubSyncJobQueue : BackgroundService
                     exception.InnerException?.GetType().Name);
             }
         }
-        else
+        finally
         {
-            _logger.LogInformation("GitHub sync queue skipped shutdown persistence because the host did not reach database readiness.");
+            foreach (var id in _cancellations.Keys)
+                if (_cancellations.TryRemove(id, out var cancellation)) cancellation.Dispose();
+            _activeInstallations.Clear();
         }
-        await base.StopAsync(cancellationToken);
     }
 }
 

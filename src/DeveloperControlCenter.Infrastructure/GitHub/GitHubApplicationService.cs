@@ -283,6 +283,16 @@ public sealed class GitHubApplicationService(ControlCenterDbContext database, IG
             lock (attemptsGate)
                 foreach (var pair in attempts.ToArray()) { database.GitHubSyncOperationResults.Add(pair.Value.ToEntity(run.Id)); attempts.Remove(pair.Key); }
         }
+        void StageDiscoveryMetrics(GitHubSyncRun terminalRun)
+        {
+            lock (attemptsGate)
+            {
+                terminalRun.HttpRequestCount = httpRequestCount;
+                // Discovery has no per-repository flush. Keep the attempt snapshots available
+                // if the terminal save rolls back and the catch path reloads the running row.
+                database.GitHubSyncOperationResults.AddRange(attempts.Values.Select(attempt => attempt.ToEntity(terminalRun.Id)));
+            }
+        }
         void AddFailure(long? repoId, string operation, GitHubSyncErrorCategory category, string message)
         {
             lock (attemptsGate) attempts[(repoId, operation)] = OperationAccumulator.Failure(operation, repoId, "LOCAL", category, message, null);
@@ -332,7 +342,10 @@ public sealed class GitHubApplicationService(ControlCenterDbContext database, IG
                 run.RepositoriesPending = 0;
                 run.LastProgressAtUtc = timeProvider.GetUtcNow();
                 run.RateLimitResetAtUtc = installation.RateLimitResetAtUtc;
-                run.State = GitHubSyncRunState.Failed; run.SafeMessage = SanitizeDiagnostic(ex.PublicMessage); FlushAll(); CompleteRun(run, timer);
+                run.State = GitHubSyncRunState.Failed; run.SafeMessage = SanitizeDiagnostic(ex.PublicMessage);
+                if (mode == GitHubSyncRunMode.Discovery) StageDiscoveryMetrics(run);
+                else FlushAll();
+                CompleteRun(run, timer);
                 await database.SaveChangesAsync(cancellationToken); throw;
             }
 
@@ -351,7 +364,9 @@ public sealed class GitHubApplicationService(ControlCenterDbContext database, IG
                 {
                     run.State = GitHubSyncRunState.Succeeded;
                     run.SafeMessage = "El catálogo se actualizó; no se consultó actividad detallada.";
-                    FlushAll(); CompleteRun(run, timer); await database.SaveChangesAsync(cancellationToken);
+                    StageDiscoveryMetrics(run);
+                    CompleteRun(run, timer);
+                    await database.SaveChangesAsync(cancellationToken);
                     return new GitHubRecoveryResult(id, run.Id, run.State.ToString(), run.RepositoriesDiscovered, run.RepositoriesSucceeded, 0, 0, false, timeProvider.GetUtcNow(), run.SafeMessage);
                 }
                 remoteRepositories = allRemoteRepositories;
@@ -501,6 +516,7 @@ public sealed class GitHubApplicationService(ControlCenterDbContext database, IG
                 persistedRun.SafeMessage = "La sincronización fue cancelada.";
                 persistedRun.CompletedAtUtc = timeProvider.GetUtcNow();
                 persistedRun.DurationMilliseconds = (long)timer.Elapsed.TotalMilliseconds;
+                if (mode == GitHubSyncRunMode.Discovery) StageDiscoveryMetrics(persistedRun);
                 await database.SaveChangesAsync(CancellationToken.None);
             }
             throw;
@@ -512,10 +528,11 @@ public sealed class GitHubApplicationService(ControlCenterDbContext database, IG
             try
             {
                 var persistedRun = await database.GitHubSyncRuns.SingleOrDefaultAsync(x => x.Id == run.Id, CancellationToken.None);
-                if (persistedRun is not null)
+                if (persistedRun is not null && (mode != GitHubSyncRunMode.Discovery || persistedRun.State == GitHubSyncRunState.Running))
                 {
                     persistedRun.State = GitHubSyncRunState.Failed; persistedRun.SafeMessage = safeMessage;
                     persistedRun.CompletedAtUtc = timeProvider.GetUtcNow(); persistedRun.DurationMilliseconds = (long)timer.Elapsed.TotalMilliseconds;
+                    if (mode == GitHubSyncRunMode.Discovery) StageDiscoveryMetrics(persistedRun);
                     database.GitHubSyncOperationResults.Add(OperationAccumulator.Failure("Persistence", null, "LOCAL", GitHubSyncErrorCategory.PersistenceError, safeMessage, null).ToEntity(run.Id));
                     await database.SaveChangesAsync(CancellationToken.None);
                 }
@@ -534,6 +551,7 @@ public sealed class GitHubApplicationService(ControlCenterDbContext database, IG
                 {
                     persistedRun.State = GitHubSyncRunState.Failed; persistedRun.SafeMessage = safeMessage;
                     persistedRun.CompletedAtUtc = timeProvider.GetUtcNow(); persistedRun.DurationMilliseconds = (long)timer.Elapsed.TotalMilliseconds;
+                    if (mode == GitHubSyncRunMode.Discovery) StageDiscoveryMetrics(persistedRun);
                     database.GitHubSyncOperationResults.Add(OperationAccumulator.Failure("Unexpected", null, "LOCAL", GitHubSyncErrorCategory.Unknown, safeMessage, null).ToEntity(run.Id));
                     await database.SaveChangesAsync(CancellationToken.None);
                 }

@@ -943,12 +943,17 @@ public sealed class GitHubApiTests
                 monitoredSync.EnsureSuccessStatusCode();
                 Assert.Equal(15, fakeRemote.RequestedRepositoryIds.Count);
                 Assert.All(fakeRemote.RequestedRepositoryIds, id => Assert.Contains(id, monitoredIds));
-                Assert.Equal(15, fakeRemote.RequestedRepositoryIds.Count);
+                await AssertLatestRequestTotalAsync(client, installationId, "Monitored", 16);
 
                 using var runs = System.Text.Json.JsonDocument.Parse(await (await client.GetAsync($"/api/github/installations/{installationId}/sync-runs?page=1&pageSize=20")).Content.ReadAsStringAsync());
                 Assert.Equal("Monitored", runs.RootElement[0].GetProperty("mode").GetString());
                 using var status = System.Text.Json.JsonDocument.Parse(await (await client.GetAsync($"/api/github/installations/{installationId}/sync-status")).Content.ReadAsStringAsync());
                 Assert.Null(status.RootElement.GetProperty("lastGlobalSyncSuccessAtUtc").GetString());
+
+                using var selected = await client.PostAsJsonAsync($"/api/github/installations/{installationId}/sync-selected",
+                    new GitHubRecoveryRequest(monitoredIds.Take(2).ToArray()));
+                selected.EnsureSuccessStatusCode();
+                await AssertLatestRequestTotalAsync(client, installationId, "SelectedRepositories", 3);
 
                 var project = new Project { Name = "Catalog project" };
                 var directlyLinked = new Repository { Project = project, Path = Path.Combine(directory, "direct") };
@@ -1020,6 +1025,7 @@ public sealed class GitHubApiTests
             var installationId = json.RootElement.GetProperty("id").GetGuid();
             var ids = Enumerable.Range(0, 8).Select(index => 10_000L + index).ToArray();
             (await client.PostAsync($"/api/github/installations/{installationId}/sync", null)).EnsureSuccessStatusCode();
+            await AssertLatestRequestTotalAsync(client, installationId, "Full", 9);
             var globalSuccessAt = await GetLastSuccessfulSyncAsync(client, installationId);
 
             fakeRemote.FailRepositoryIds = ids.ToHashSet();
@@ -1045,6 +1051,7 @@ public sealed class GitHubApiTests
             Assert.Equal("Failed", remainingJson.RootElement.GetProperty("state").GetString());
             Assert.Equal(0, remainingJson.RootElement.GetProperty("repositoriesSucceeded").GetInt32());
             Assert.Equal(3, remainingJson.RootElement.GetProperty("repositoriesFailed").GetInt32());
+            await AssertLatestRequestTotalAsync(client, installationId, "StaleRepositories", 4);
             using var finalStatus = System.Text.Json.JsonDocument.Parse(await (await client.GetAsync($"/api/github/installations/{installationId}/sync-status")).Content.ReadAsStringAsync());
             Assert.Equal(3, finalStatus.RootElement.GetProperty("staleRepositoryCount").GetInt32());
         }
@@ -1347,6 +1354,17 @@ public sealed class GitHubApiTests
         var installation = installations.RootElement.EnumerateArray().Single(item => item.GetProperty("id").GetGuid() == id);
         var value = installation.GetProperty("lastSuccessfulSyncAtUtc");
         return value.ValueKind == System.Text.Json.JsonValueKind.Null ? null : value.GetDateTimeOffset();
+    }
+
+    private static async Task AssertLatestRequestTotalAsync(HttpClient client, Guid installationId, string mode, int expected)
+    {
+        var runs = await client.GetFromJsonAsync<System.Text.Json.JsonElement>($"/api/github/installations/{installationId}/sync-runs");
+        var run = runs[0];
+        Assert.Equal(mode, run.GetProperty("mode").GetString());
+        Assert.Equal(expected, run.GetProperty("httpRequestCount").GetInt32());
+        var operations = await client.GetFromJsonAsync<System.Text.Json.JsonElement>(
+            $"/api/github/sync-runs/{run.GetProperty("id").GetGuid()}/operations");
+        Assert.Equal(expected, operations.GetProperty("items").EnumerateArray().Sum(operation => operation.GetProperty("requestCount").GetInt32()));
     }
 
     private sealed class GitHubApiFactory(string path, FakeRemote remote, TimeProvider? timeProvider = null, int maxConcurrentRepositories = 3, IGitHubSyncJobTestHook? testHook = null, FakeKeyStore? keyStore = null, IInterceptor? persistenceInterceptor = null, IInterceptor? secondaryPersistenceInterceptor = null) : WebApplicationFactory<Program>

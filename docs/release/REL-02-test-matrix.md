@@ -464,3 +464,17 @@ Los ZIP probados conservaron los SHA autorizados: 0.1.2 `BB5A17CB8B3D6DBB572E621
 | Candidato | **REL-02A.14D.2A y REL-02A.14D.2 COMPLETOS. APTO PARA GENERAR CANDIDATO PORTABLE 0.1.5.** Certificación corporativa real aún parcial. |
 
 Evidencia y campañas anteriores conservadas en el [informe 14D.2A](../verification/REL-02A.14D.2A-cancellation-durability-fix.md).
+
+## REL-02A.14D.3 — Candidato portable 0.1.5
+
+| Validación | Resultado |
+| --- | --- |
+| Snapshot, build y ZIP | Aprobados. Fuente `cbabbcc260780245f039af1eb2938d73683d0717`. Launcher y API 0.1.5.0. ZIP win-x64 autocontenido con 436 entradas. |
+| Auditorías | npm y NuGet transitivo sin vulnerabilidades reportadas. React Doctor 82/100 con nueve advertencias. |
+| PORT-015-01 a 05 | Aprobados con paquetes reales y SQLite temporal. Instalación limpia, compatibilidad 19→19, reinicio, reversión con copia independiente, seguridad y liberación de recursos. |
+| PORT-015-06 | Cierre manual por **Exit** confirmado y liberación de recursos verificada. Revisión visual parcial por observaciones en GitHub y Despliegues. |
+| PORT-015-07 | Aprobado. Trazabilidad verificada hasta el commit funcional y sus 208 pruebas aprobadas. |
+
+El [informe 14D.3](../verification/REL-02A.14D.3-portable-0.1.5.md) conserva el hash, los resultados y las limitaciones de la certificación.
+
+**Dictamen: PARCIAL.** Pendiente resolver la observación visual antes de calificar el candidato para actualización Personal.

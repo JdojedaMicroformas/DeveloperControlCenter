@@ -19,3 +19,11 @@ El código funcional certificado es `2f21213986b8f2d4deb117a68b2eabdc079e2c80`. 
 4. Si se necesita volver a 0.1.4, cerrar 0.1.5 y conservar la base actual. Abrir el paquete anterior contra una copia independiente del respaldo compatible y comprobar integridad y datos. Compartir el número de migraciones no garantiza compatibilidad semántica para datos nuevos ni autoriza restaurar sobre la base activa.
 
 La actualización Personal requiere autorización independiente. La certificación corporativa real sigue parcial. Quedan pendientes el Discovery real del nuevo binario, los permisos efectivos y la limitación por ausencia de Commit Status en los repositorios autorizados. Jira permanece fuera del alcance.
+
+## Candidato generado
+
+- SHA-256: `5C01B57E8294F0CF76CDD98B4E531F2DBE132A11501F44D63ADAB3486E584E11`.
+- Fuente: `cbabbcc260780245f039af1eb2938d73683d0717`. Windows x64 autocontenido con .NET 10.0.13 y 436 entradas.
+- npm audit y NuGet transitivo finalizaron sin vulnerabilidades reportadas. React Doctor obtuvo 82/100 con nueve advertencias.
+- La certificación diferencial aprobó el arranque, la actualización SQLite 19→19, la persistencia, la reversión y la seguridad local. El cierre por **Exit** quedó verificado. El dictamen sigue parcial por observaciones visuales en GitHub y Despliegues.
+- El [informe diferencial](../verification/REL-02A.14D.3-portable-0.1.5.md) contiene el resultado de cada escenario. Este apartado se añadió después del empaquetado y complementa las notas incluidas en el ZIP.

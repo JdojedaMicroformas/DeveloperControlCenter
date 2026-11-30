@@ -442,3 +442,13 @@ Los ZIP probados conservaron los SHA autorizados: 0.1.2 `BB5A17CB8B3D6DBB572E621
 | Permisos efectivos y Commit Status | Pendientes corporativos. Instrucciones de evidencia redactada y plan diferencial incluidos en el informe. |
 
 **Dictamen: PARCIAL.** El cambio está implementado. Queda por revisar el fallo focal antes de generar 0.1.5. Ver [informe REL-02A.14D.2](../verification/REL-02A.14D.2-discovery-metrics-fix.md).
+
+### Cierre de diagnóstico de cancelación Full
+
+| Validación | Resultado |
+|---|---|
+| Objetivo aislado antes y después de GH-DEF-01 | Base 2/5, parche 3/5. Se reprodujo el estado durable incoherente en ambas revisiones. |
+| Conjunto relacionado de 42 pruebas | Primer par 42/42 en ambas revisiones. Segundo grupo del parche interrumpido sin TRX tras confirmar la causa. Rondas restantes sin ejecutar. |
+| Traza adicional de línea base | SQLite Error 5 durante el guardado del run como Cancelled tras el rollback. Job Failed/Persistence y respuesta HTTP 409. El mismo job tenía una solicitud iniciada en la barrera anterior al commit de caché. |
+| SQLite y admisión | Apertura exclusiva, integridad y FK correctas en los cinco fixtures fallidos. Caché previa conservada. Cuatro pares Failed/Running y un CancelRequested/Cancelled. El run aún Running puede impedir otra sync hasta reconciliar. |
+| Clasificación y liberación | **B, defecto preexistente del producto.** GH-DEF-01 se conserva. REL-02A.14D.2 permanece **PARCIAL**. Revisar corrección de cancelación antes de 0.1.5. La regresión completa queda pendiente. |

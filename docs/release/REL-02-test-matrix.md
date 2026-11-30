@@ -418,3 +418,15 @@ Los ZIP probados conservaron los SHA autorizados: 0.1.2 `BB5A17CB8B3D6DBB572E621
 | GH-LIVE-10 Aislamiento | APROBADO | La segunda instalación conservó repositorio, cuatro items, fingerprints, estado y fecha previos; sin cambios atribuibles a la actividad corporativa. |
 
 **Dictamen REL-02A.14D: PARCIAL.** Autenticación, lectura, selección, sincronización selectiva, recuperación, idempotencia e aislamiento se demostraron. No se cierra la certificación corporativa: discrepancia contable de Discovery, ausencia de datos Commit Status, falta de verificación independiente de permisos efectivos y límites de medición/UI/validación final. No se hizo sync global ni escrituras remotas. Informe: `docs/verification/REL-02A.14D-github-corporate-final-certification.md`.
+
+## REL-02A.14D.1 — cierre de verificaciones locales (2026-11-30)
+
+| Escenario | Resultado | Evidencia |
+|---|---|---|
+| GH-DEF-01 Total de Discovery | REPRODUCIDO, corrección pendiente | 4/4 casos focales simulados. Tres páginas de 100/100/78, token nuevo o cacheado, 503 reintentado y 403 terminal. El backend no copia el contador al finalizar sin procesar repositorios. |
+| GH-VAL-01 / GH-LIVE-09 SQLite Personal | APROBADO | Solo lectura. Integridad ok, FK 0, 19 migraciones, 279 repositorios, 5,413 items, cinco identidades monitorizadas coincidentes, stale 0, duplicados 0 y jobs activos 0. |
+| GH-VAL-02 Recursos | APROBADO | PowerShell normal sin proceso DCC ni listener 5191. Lock canónico existente abierto en exclusividad y liberado por el helper. |
+| GH-VAL-03 Permisos efectivos | PENDIENTE | Lecturas funcionales acreditadas en 14D. Permisos efectivos exactos no expuestos por 0.1.4. |
+| GH-VAL-04 Commit Status | LIMITACIÓN RESIDUAL | 26 GET HTTP 200 por run controlado previo. Cero entradas en los repositorios autorizados y 28 filas históricas fuera del alcance. Procesamiento sintético cubierto. |
+
+**Dictamen acumulado: PARCIAL.** Se recomienda evaluar un candidato 0.1.5 tras revisión de la corrección backend y pruebas focales. Ver [informe REL-02A.14D.1](../verification/REL-02A.14D.1-github-final-findings.md).

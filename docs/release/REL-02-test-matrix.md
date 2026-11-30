@@ -452,3 +452,15 @@ Los ZIP probados conservaron los SHA autorizados: 0.1.2 `BB5A17CB8B3D6DBB572E621
 | Traza adicional de línea base | SQLite Error 5 durante el guardado del run como Cancelled tras el rollback. Job Failed/Persistence y respuesta HTTP 409. El mismo job tenía una solicitud iniciada en la barrera anterior al commit de caché. |
 | SQLite y admisión | Apertura exclusiva, integridad y FK correctas en los cinco fixtures fallidos. Caché previa conservada. Cuatro pares Failed/Running y un CancelRequested/Cancelled. El run aún Running puede impedir otra sync hasta reconciliar. |
 | Clasificación y liberación | **B, defecto preexistente del producto.** GH-DEF-01 se conserva. REL-02A.14D.2 permanece **PARCIAL**. Revisar corrección de cancelación antes de 0.1.5. La regresión completa queda pendiente. |
+
+## REL-02A.14D.2A — cierre de consistencia durable de cancelación
+
+| Validación | Resultado final |
+|---|---|
+| CANCEL-FIX-01 a CANCEL-FIX-10 | Aprobados. Job/Run coherentes, rollback y caché conservados, contención transitoria y persistente, HTTP 204/409/503, reinicio, admisión y modos de sincronización. |
+| Focal y estabilidad | 17/17 focales, 10/10 repeticiones del caso original, 54/54 en cada una de tres tandas. |
+| Regresión completa | 208/208: Unit 41, Launcher 4, Integration 163. Se excluyó el benchmark durable. |
+| SQLite independiente y EF Core | 40/40 fixtures finales íntegros, 19 migraciones, cero FK inválidas, duplicados, pares incoherentes o trabajos activos. Modelo sin cambios pendientes. |
+| Candidato | **REL-02A.14D.2A y REL-02A.14D.2 COMPLETOS. APTO PARA GENERAR CANDIDATO PORTABLE 0.1.5.** Certificación corporativa real aún parcial. |
+
+Evidencia y campañas anteriores conservadas en el [informe 14D.2A](../verification/REL-02A.14D.2A-cancellation-durability-fix.md).

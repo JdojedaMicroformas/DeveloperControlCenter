@@ -4,7 +4,9 @@ Fecha: 2026-11-30, America/Mexico_City. Rama `feature/REL-02-integrations-certif
 
 Commit funcional: `6f7c1bdd55d1c6713da51a94bdce657c46f9f80a`.
 
-**Dictamen PARCIAL.** GH-DEF-01 queda corregido y sus siete pruebas pasan. La validación relacionada conserva un fallo intermitente de cancelación en Full. El candidato 0.1.5 queda pendiente de revisión de esa evidencia.
+**Dictamen vigente: COMPLETO**, tras la validación de [REL-02A.14D.2A](REL-02A.14D.2A-cancellation-durability-fix.md).
+
+**Dictamen al cierre del diagnóstico: PARCIAL.** GH-DEF-01 quedó corregido y sus siete pruebas aprobaron. La validación relacionada conservaba un fallo intermitente de cancelación en Full, descrito abajo.
 
 ## Corrección GH-DEF-01
 
@@ -126,4 +128,8 @@ Conservar GH-DEF-01. Antes de liberar 0.1.5, revisar una corrección independien
 
 Demostrarlo primero con barreras que controlen ambas órdenes de escritura tras el rollback, y un fallo de persistencia inyectado. Mantener la exigencia de 204 para la solicitud válida, rollback de caché y fecha exitosa, estado final coherente, integridad, liberación de admisión y Full posterior. Conservar también el caso separado de cancelación tardía que exige 409. Cambiar únicamente el arnés para aceptar ambos códigos ocultaría el defecto observado. La propuesta espera revisión.
 
-**REL-02A.14D.2 sigue PARCIAL.** El hallazgo no requiere revertir GH-DEF-01, y existe un defecto reproducible de cancelación pendiente. El candidato 0.1.5 queda pendiente de resolución. Una vez aprobada y certificada la corrección, proponer una sola regresión funcional completa desde el commit candidato definitivo. Incluir Discovery, registrar el total real descubierto por proyecto y excluir únicamente `Durable276RepositoryBenchmarkMeasuresAcceptedThroughSqliteTerminalAtEachConcurrency`. No usar el total histórico de 196 como conteo actual. La regresión completa permanece sin ejecutar.
+**Estado al cierre de esa campaña: PARCIAL.** El hallazgo no requería revertir GH-DEF-01. Quedó pendiente resolver el defecto de cancelación y ejecutar una sola regresión completa sobre el candidato corregido.
+
+### Cierre técnico posterior
+
+REL-02A.14D.2A corrigió la persistencia de cancelación y la proyección del resultado al job. El candidato final aprobó 10/10 repeticiones aisladas, tres tandas de 54/54 y 208/208 pruebas de regresión. Se conservaron GH-DEF-01 y las 19 migraciones. La preparación técnica de 0.1.5 queda aprobada. Ver [validación de consistencia durable](REL-02A.14D.2A-cancellation-durability-fix.md).

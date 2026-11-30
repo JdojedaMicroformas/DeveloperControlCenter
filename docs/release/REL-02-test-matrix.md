@@ -430,3 +430,15 @@ Los ZIP probados conservaron los SHA autorizados: 0.1.2 `BB5A17CB8B3D6DBB572E621
 | GH-VAL-04 Commit Status | LIMITACIÓN RESIDUAL | 26 GET HTTP 200 por run controlado previo. Cero entradas en los repositorios autorizados y 28 filas históricas fuera del alcance. Procesamiento sintético cubierto. |
 
 **Dictamen acumulado: PARCIAL.** Se recomienda evaluar un candidato 0.1.5 tras revisión de la corrección backend y pruebas focales. Ver [informe REL-02A.14D.1](../verification/REL-02A.14D.1-github-final-findings.md).
+
+## REL-02A.14D.2 — métricas de Discovery
+
+| Escenario | Resultado |
+|---|---|
+| GH-DEF-01 | Corregido en backend. 7/7 pruebas Discovery en SQLite temporal, incluidas 3 páginas de 278 repositorios, reintento, errores y reapertura. |
+| Comparación de otros modos, diagnóstico y durabilidad | 41/42 en la tanda relacionada. Los totales de Full, Selected, Monitored y Stale y los seis casos de recuperación abrupta aprobaron. |
+| Cancelación Full durante el commit SQLite | Intermitencia abierta. La tanda final devolvió HTTP 409 y la repetición esperó una señal que no llegó. La base y el parche pasaron 1/1 cada uno con el mismo filtro aislado. |
+| Build, launcher y modelo EF | Build Release limpio, cierre del launcher 1/1 y modelo EF sin cambios pendientes. |
+| Permisos efectivos y Commit Status | Pendientes corporativos. Instrucciones de evidencia redactada y plan diferencial incluidos en el informe. |
+
+**Dictamen: PARCIAL.** El cambio está implementado. Queda por revisar el fallo focal antes de generar 0.1.5. Ver [informe REL-02A.14D.2](../verification/REL-02A.14D.2-discovery-metrics-fix.md).

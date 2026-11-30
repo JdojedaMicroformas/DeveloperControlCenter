@@ -52,3 +52,5 @@ No se declara la certificación corporativa completa porque: (1) la estadística
 ### Seguimiento del 30 de noviembre de 2026
 
 REL-02A.14D.1 verificó después del cierre la integridad de SQLite Personal, las 19 migraciones, la ausencia de trabajos activos y duplicados, la identidad de los cinco repositorios monitorizados y la liberación efectiva del lock. GH-LIVE-09 queda aprobado con esta evidencia adicional. Cuatro pruebas focales reprodujeron la causa del contador de Discovery, cuya corrección backend queda propuesta para revisión. La caché no contiene Commit Status para el conjunto autorizado y los permisos efectivos siguen pendientes. El dictamen corporativo permanece **PARCIAL**. Ver [diagnóstico y validación final](REL-02A.14D.1-github-final-findings.md).
+
+REL-02A.14D.2 corrigió GH-DEF-01 en backend y verificó 7/7 casos Discovery con datos simulados. El historial de 0.1.4 conserva la evidencia original. La certificación corporativa permanece **PARCIAL**. La prueba de 0.1.5 en Personal y la verificación de permisos y de Commit Status siguen pendientes. Ver [corrección y plan diferencial](REL-02A.14D.2-discovery-metrics-fix.md).

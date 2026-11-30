@@ -485,7 +485,8 @@ El [informe 14D.3](../verification/REL-02A.14D.3-portable-0.1.5.md) conserva el 
 | --- | --- |
 | Candidato 0.1.6 | Build, lint, auditorías de dependencias y revisión visual focal aprobados. |
 | Preflight, respaldo y primer inicio Personal | Aprobados. Respaldo validado, 19 migraciones, HTTP local 200 y caché disponible. |
-| Revisión visual, reinicio y cierre final Personal | Pendientes de confirmación desde la bandeja. |
+| Revisión visual, primer Exit y reinicio Personal | Aprobados. Sincronización inactiva y caché e historial recuperados. |
+| Cierre final Personal | Aprobado. Exit confirmado, proceso, puerto y lock liberados. Auditoría final con integridad correcta, 19 migraciones, cero errores FK, duplicados o trabajos huérfanos. |
 | Discovery real | No ejecutado. Requiere autorización independiente. |
 | Certificación GitHub corporativa | Parcial. Permisos efectivos, Commit Status en alcance y rendimiento global equivalente pendientes. |
 

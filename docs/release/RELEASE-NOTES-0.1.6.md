@@ -10,4 +10,4 @@ La publicación continúa con las 19 migraciones de 0.1.5. La revisión del cand
 
 ## Validación posterior al empaquetado
 
-La revisión visual focal de GitHub y Despliegues aprobó el portable. La actualización Personal se autorizó por separado y pasó el primer arranque. El reinicio y el cierre final quedan pendientes. Ver [informe de actualización](../verification/REL-02A.14D.4-personal-0.1.6-upgrade.md).
+La revisión visual focal de GitHub y Despliegues aprobó el portable. La actualización Personal se completó con revisión visual, persistencia tras reinicio y cierre coordinado. La auditoría final confirmó integridad SQLite, 19 migraciones y conservación de los datos. Discovery real requiere autorización separada. Ver [informe de actualización](../verification/REL-02A.14D.4-personal-0.1.6-upgrade.md).

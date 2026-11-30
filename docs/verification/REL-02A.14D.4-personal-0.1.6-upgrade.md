@@ -28,7 +28,17 @@ El respaldo se obtuvo con SQLite Online Backup, incluyendo el contenido confirma
 
 El primer arranque utilizó el perfil Personal en Production. PID 39180 atendió exclusivamente en `127.0.0.1:5191`. Health, React, JS/CSS, dashboard, proyectos, catálogo, estado de conexión, historial y diagnóstico respondieron HTTP 200. La API mostró dos instalaciones, con 1 y 278 repositorios en sus respectivos catálogos, cinco monitorizados y cero stale. La lectura del historial confirmó cinco ejecuciones en caché. Los estados de sincronización reportaron ejecución inactiva.
 
-La instancia quedó abierta para la revisión visual. Se espera el primer **Exit** para comprobar la liberación del lock, comparar SQLite con el respaldo, reiniciar y repetir la auditoría tras el cierre final. Los resultados del primer arranque están en `.artifacts/rel-02a-14d-4/`.
+## Revisión visual, cierre y reinicio
+
+El usuario confirmó que la interfaz se veía bien y cerró mediante **Exit**. El PID 39180 terminó, el puerto 5191 quedó libre y el verificador pudo adquirir el lock. SQLite devolvió `integrity_check=ok`, cero errores FK, 19 migraciones, cero duplicados, cero trabajos activos y cero trabajos huérfanos.
+
+El cotejo con el respaldo en solo lectura conservó los 279 repositorios, los 5 413 elementos, los cinco monitorizados, cero stale, las relaciones y los estados del historial. Los únicos cambios observados en el cotejo de tablas correspondieron a cuatro evaluaciones locales de alertas, de 209 a 213.
+
+0.1.6 volvió a iniciar con la misma ruta SQLite como PID 4108. Health, React, proyectos, dashboard, estado y diagnósticos respondieron HTTP 200. Las dos instalaciones recuperaron 279 repositorios, cinco monitorizados y cinco ejecuciones del historial. El estado de ambos conectores GitHub indicó que no había sincronizaciones en curso. Los resultados están en `.artifacts/rel-02a-14d-4/`.
+
+El usuario confirmó el segundo **Exit**. El launcher registró `shutdown-complete` a las 15:13:13, hora de Ciudad de México. El PID 4108 terminó, el puerto quedó libre y el verificador volvió a adquirir el lock. La auditoría final confirmó `integrity_check=ok`, cero errores FK, las mismas 19 migraciones, cero duplicados, cero trabajos activos o huérfanos y cero ejecuciones en curso. Se conservaron configuración, estados del historial, relaciones y huellas de caché, con 279 repositorios, 5 413 elementos, cinco monitorizados y cero stale. La única diferencia en el cotejo de tablas correspondió a las evaluaciones locales de alertas, que pasaron de 209 a 214.
+
+El SHA-256 del respaldo volvió a coincidir. Se comprobó también la presencia del launcher 0.1.4.0 y el mismo conteo de tres entradas de Credential Manager mediante sus metadatos. La auditoría no consultó credenciales. La evidencia final está en `restart.result.json`, `restart-post-exit.sqlite.json` y `final-configuration.json` del directorio de campaña.
 
 ## Rollback
 
@@ -36,6 +46,6 @@ Cerrar 0.1.6 mediante **Exit** y comprobar la liberación del puerto y el lock. 
 
 ## Dictámenes
 
-- **Actualización Personal 0.1.6: PARCIAL.** Instalación y primer arranque aprobados. Pendientes la confirmación visual, el cierre y la comprobación de persistencia tras reinicio.
+- **Actualización Personal 0.1.6: COMPLETADA.** Instalación, revisión visual, ambos cierres, reinicio, persistencia e integridad SQLite aprobados.
 - **Discovery real: no ejecutado**, conforme a la autorización. Queda pendiente cotejar solicitudes de autenticación, paginación y reintentos con el contador agregado y el detalle de operaciones en el binario instalado.
 - **Certificación corporativa GitHub: PARCIAL.** Permisos efectivos, Commit Status real en el alcance autorizado y rendimiento global equivalente siguen pendientes. Las 28 filas de Commit Status de la base global son evidencia de caché y su conteo por sí solo no identifica el alcance corporativo.

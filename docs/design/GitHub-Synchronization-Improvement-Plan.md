@@ -231,3 +231,9 @@ Resultado: **PARCIAL**. Discovery no avanzó la fecha global; no se sincronizó 
 ### Addendum REL-02A.13.2A — pruebas de crash de worker
 
 Se añadió un hook de barrera disponible solo en Testing, con implementación no-op por defecto y reemplazo en IntegrationTests. Production no registra ni resuelve el hook. El harness de proceso hijo termina realmente el árbol iniciado por cada prueba y reinicia sobre SQLite temporal. CRASH-01..06 pasan 6/6, incluyendo interrupción con transacción SQLite abierta, recuperación del run persistido, no reanudación remota, preservación de contenido/fecha y ausencia de jobs activos huérfanos. La regresión acumulada en el runner volvió a tener handshake timeout de 90 s en los tres test projects (TRX total 0), por lo que su estado queda NO VERIFICADO. No repetir el benchmark durable. La matriz completa de 13 cancelaciones continúa pendiente para A.13.2B. Dictamen: **PARCIAL** hasta verificar suite acumulada en un runner que complete VSTest; no mezclar ese bloqueo con el resultado focal 6/6.
+
+### Seguimiento REL-02A.14D.5 — evidencia real en 0.1.6
+
+GH-DEF-01 quedó verificado con un único Discovery corporativo: 280 repositorios en 14,453 s, con cuatro solicitudes en Job, Run y detalle. Una correspondió a la emisión del token de instalación y tres al GET paginado. No hubo reintentos, errores ni descarga de actividad. Se mantuvo la fecha global exitosa y se observó el catálogo de la segunda instalación estable.
+
+El usuario aceptó la limitación de Commit Status en el alcance autorizado. La revisión de permisos efectivos queda pendiente. El alcance de rendimiento medido se limita a Discovery y los runs selectivos anteriores. El dictamen corporativo sigue **PARCIAL**. Ver [validación final](../verification/REL-02A.14D.5-github-final-closure.md).

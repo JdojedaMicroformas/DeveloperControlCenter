@@ -491,3 +491,15 @@ El [informe 14D.3](../verification/REL-02A.14D.3-portable-0.1.5.md) conserva el 
 | Certificación GitHub corporativa | Parcial. Permisos efectivos, Commit Status en alcance y rendimiento global equivalente pendientes. |
 
 Ver [informe de actualización Personal](../verification/REL-02A.14D.4-personal-0.1.6-upgrade.md).
+
+## REL-02A.14D.5 — Discovery corporativo real
+
+| Escenario | Estado |
+| --- | --- |
+| GH-LIVE-02 y GH-DEF-01 | Aprobados. Job y Run `Succeeded`. Resumen y detalle coinciden en 4 HTTP: 1 autenticación y 3 páginas, con 280 repositorios. |
+| Commit Status | Limitación aceptada. HTTP 200 con cero registros reales en alcance, cobertura simulada aprobada. |
+| Permisos efectivos | Pendientes por instrucción del usuario. |
+| Rendimiento de Discovery | 14,453 s, 4 solicitudes, 0 reintentos. Comparación equivalente de alcance global pendiente. |
+| Persistencia y cierre final | Aprobados. Job y Run `Succeeded`, contador 4 y caché conservados. Ambos Exit liberaron puerto y lock. SQLite íntegra, 19 migraciones, FK 0, cero duplicados o trabajos activos o huérfanos. |
+
+**Certificación corporativa: PARCIAL.** Ver [consolidación GH-LIVE-01 a GH-LIVE-10](../verification/REL-02A.14D.5-github-final-closure.md).

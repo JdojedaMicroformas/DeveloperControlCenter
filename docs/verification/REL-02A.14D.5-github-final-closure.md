@@ -44,8 +44,47 @@ Tras el segundo **Exit**, el PID 67868 terminó, el puerto 5191 quedó libre y s
 | GH-LIVE-09 Persistencia y cierre | Aprobado | Ambos Exit, reapertura e integridad final aprobados. Persistieron los identificadores, estados y contador HTTP. Cero trabajos activos o huérfanos. |
 | GH-LIVE-10 Aislamiento | Aprobado | Las huellas SQLite de la segunda instalación coincidieron con el respaldo. La API local corroboró catálogo e historial conservados. |
 
-## Permisos efectivos y decisión
+## Permisos efectivos — GH-VAL-03
 
-Metadata, Contents, Pull requests, Checks, Commit statuses y Actions se esperan en modo Read-only. El acceso funcional observado acredita que las operaciones ejecutadas pudieron consultar la instalación. Los permisos concedidos en GitHub App quedan pendientes por instrucción del usuario. La aceptación expresa actual corresponde a la limitación de Commit Status.
+En REL-02A.14D.5A el usuario confirmó que revisó la configuración declarada de la GitHub App y la captura de los permisos concedidos a la instalación efectiva. La captura descrita identifica la aplicación Developer Control Center, el desarrollador corporativo y la URL local `http://127.0.0.1:5191/`.
 
-**Discovery real y persistencia: APROBADOS. REL-02A.14D.5 y REL-02A: PARCIAL.** La revisión de permisos efectivos y la decisión de integración a develop quedan pendientes.
+| Permiso | Configurado y concedido según la confirmación del usuario |
+| --- | --- |
+| Actions | Read-only |
+| Checks | Read-only |
+| Contents (Code) | Read-only |
+| Commit statuses | Read-only |
+| Metadata | Read-only |
+| Pull requests | Read-only |
+
+Según la confirmación del usuario, la captura no muestra permisos de escritura concedidos. La opción **All repositories** abarca el acceso autorizado de lectura a los repositorios corporativos actuales y futuros. Los **cinco repositorios monitorizados** son la selección operativa de DCC para la sincronización en modo Monitored. La evidencia funcional de acceso sigue siendo la de las operaciones ejecutadas en las campañas anteriores.
+
+La confirmación del usuario queda registrada en el expediente local ignorado por Git. El archivo original de la captura no se adjuntó a esta revisión.
+
+## Consolidación y dictamen
+
+- **GH-DEF-01.** La corrección quedó verificada con simulaciones y con el Discovery real de 0.1.6. Job, Run y detalle coincidieron en cuatro solicitudes y el resultado persistió tras reiniciar.
+- **Durabilidad.** La regresión de 14D.2A aprobó 208/208 pruebas y verificó la finalización atómica Job/Run, la recuperación durable y el reintento del resumen Full sin repetir operaciones remotas. Se reutilizó esa evidencia para el backend del candidato 0.1.6.
+- **Persistencia y alcance operativo.** La actualización Personal 0.1.6 y las auditorías posteriores a Discovery verificaron caché, historial, selección, aislamiento entre instalaciones y liberación de recursos.
+- **Limitaciones documentadas.** Commit Status respondió HTTP 200 con cero registros reales en el alcance autorizado. El usuario aceptó el límite. La cobertura automatizada y los 28 registros históricos fuera de alcance se conservan como evidencia separada. El rendimiento se midió para Discovery, sincronización selectiva y recuperación stale. La comparación global equivalente queda sin realizar.
+
+**GH-VAL-03: CERRADO.**
+
+**REL-02A.14D.5A y REL-02A.14D.5: COMPLETOS. REL-02A: COMPLETO CON LIMITACIONES DOCUMENTADAS.**
+
+**Integración GitHub corporativa certificada para uso Personal. Apto para integración a develop.** La distribución general y la certificación empresarial quedan fuera de este alcance.
+
+## Propuesta de integración a develop
+
+`develop` es ancestro de la rama `feature/REL-02-integrations-certification`. Tras la autorización del usuario, verificar los SHA y el árbol limpio, crear la rama de respaldo a partir del HEAD anterior de `develop` y avanzar por fast-forward al commit documental de cierre:
+
+```powershell
+git branch backup/develop-pre-rel-02a develop
+git switch develop
+git merge --ff-only feature/REL-02-integrations-certification
+git diff --check
+git status --short --branch
+git rev-parse HEAD main backup/develop-pre-rel-02a
+```
+
+La rama de respaldo debe quedar en `d4cd0e80c8c277504b87d3ccb4aa562cc6918a79`, `main` en `b14f3a92b6045910f97b573fe1188ce23437e019` y `develop` en el commit documental de cierre. Si cambian las referencias o ya existe la rama de respaldo, detener el procedimiento para revisar el nuevo estado.

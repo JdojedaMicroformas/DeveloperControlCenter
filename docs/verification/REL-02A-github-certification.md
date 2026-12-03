@@ -161,4 +161,8 @@ El dictamen consolidado continúa **PARCIAL**, no bloqueado: el resumen agregado
 
 ## Actualización REL-02A.14D.5 — 2 de diciembre de 2026
 
-GH-DEF-01 quedó verificado en el Discovery corporativo real con Personal 0.1.6. Job y Run finalizaron `Succeeded`, con cuatro solicitudes coherentes con el detalle y 280 repositorios descubiertos. El usuario aceptó el límite de Commit Status y difirió la revisión de permisos efectivos. El dictamen consolidado permanece **PARCIAL** y la integración a develop queda pendiente. Ver [informe de cierre](REL-02A.14D.5-github-final-closure.md).
+GH-DEF-01 quedó verificado en el Discovery corporativo real con Personal 0.1.6. Job y Run finalizaron `Succeeded`, con cuatro solicitudes coherentes con el detalle y 280 repositorios descubiertos. El usuario aceptó el límite de Commit Status. La auditoría final confirmó la persistencia y la liberación de recursos.
+
+REL-02A.14D.5A cerró **GH-VAL-03** con la confirmación del usuario sobre la configuración y la captura de los seis permisos efectivos de solo lectura. **All repositories** abarca los repositorios corporativos actuales y futuros. Los cinco monitorizados delimitan la selección operativa de DCC. La comparación equivalente de rendimiento global sigue sin realizar.
+
+**REL-02A: COMPLETO CON LIMITACIONES DOCUMENTADAS. Integración GitHub corporativa certificada para uso Personal y apta para integración a develop tras autorización.** Ver [informe de cierre](REL-02A.14D.5-github-final-closure.md).

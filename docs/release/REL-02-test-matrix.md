@@ -426,7 +426,7 @@ Los ZIP probados conservaron los SHA autorizados: 0.1.2 `BB5A17CB8B3D6DBB572E621
 | GH-DEF-01 Total de Discovery | REPRODUCIDO, corrección pendiente | 4/4 casos focales simulados. Tres páginas de 100/100/78, token nuevo o cacheado, 503 reintentado y 403 terminal. El backend no copia el contador al finalizar sin procesar repositorios. |
 | GH-VAL-01 / GH-LIVE-09 SQLite Personal | APROBADO | Solo lectura. Integridad ok, FK 0, 19 migraciones, 279 repositorios, 5,413 items, cinco identidades monitorizadas coincidentes, stale 0, duplicados 0 y jobs activos 0. |
 | GH-VAL-02 Recursos | APROBADO | PowerShell normal sin proceso DCC ni listener 5191. Lock canónico existente abierto en exclusividad y liberado por el helper. |
-| GH-VAL-03 Permisos efectivos | PENDIENTE | Lecturas funcionales acreditadas en 14D. Permisos efectivos exactos no expuestos por 0.1.4. |
+| GH-VAL-03 Permisos efectivos | CERRADO EN REL-02A.14D.5A | Lecturas funcionales acreditadas en 14D. El usuario confirmó los seis permisos efectivos Read-only en la captura de la instalación. |
 | GH-VAL-04 Commit Status | LIMITACIÓN RESIDUAL | 26 GET HTTP 200 por run controlado previo. Cero entradas en los repositorios autorizados y 28 filas históricas fuera del alcance. Procesamiento sintético cubierto. |
 
 **Dictamen acumulado: PARCIAL.** Se recomienda evaluar un candidato 0.1.5 tras revisión de la corrección backend y pruebas focales. Ver [informe REL-02A.14D.1](../verification/REL-02A.14D.1-github-final-findings.md).
@@ -498,8 +498,8 @@ Ver [informe de actualización Personal](../verification/REL-02A.14D.4-personal-
 | --- | --- |
 | GH-LIVE-02 y GH-DEF-01 | Aprobados. Job y Run `Succeeded`. Resumen y detalle coinciden en 4 HTTP: 1 autenticación y 3 páginas, con 280 repositorios. |
 | Commit Status | Limitación aceptada. HTTP 200 con cero registros reales en alcance, cobertura simulada aprobada. |
-| Permisos efectivos | Pendientes por instrucción del usuario. |
+| GH-VAL-03 Permisos efectivos | Cerrado en 14D.5A. Configuración y concesión Read-only confirmadas por el usuario. All repositories delimita el acceso autorizado. Los cinco monitorizados delimitan la operación interna de DCC. |
 | Rendimiento de Discovery | 14,453 s, 4 solicitudes, 0 reintentos. Comparación equivalente de alcance global pendiente. |
 | Persistencia y cierre final | Aprobados. Job y Run `Succeeded`, contador 4 y caché conservados. Ambos Exit liberaron puerto y lock. SQLite íntegra, 19 migraciones, FK 0, cero duplicados o trabajos activos o huérfanos. |
 
-**Certificación corporativa: PARCIAL.** Ver [consolidación GH-LIVE-01 a GH-LIVE-10](../verification/REL-02A.14D.5-github-final-closure.md).
+**REL-02A.14D.5 y REL-02A.14D.5A: COMPLETOS. REL-02A: COMPLETO CON LIMITACIONES DOCUMENTADAS.** Certificación GitHub corporativa para uso Personal y aptitud para integración a develop. Ver [consolidación GH-LIVE-01 a GH-LIVE-10](../verification/REL-02A.14D.5-github-final-closure.md).

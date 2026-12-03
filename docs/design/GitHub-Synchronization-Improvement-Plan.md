@@ -236,4 +236,6 @@ Se añadió un hook de barrera disponible solo en Testing, con implementación n
 
 GH-DEF-01 quedó verificado con un único Discovery corporativo: 280 repositorios en 14,453 s, con cuatro solicitudes en Job, Run y detalle. Una correspondió a la emisión del token de instalación y tres al GET paginado. No hubo reintentos, errores ni descarga de actividad. Se mantuvo la fecha global exitosa y se observó el catálogo de la segunda instalación estable.
 
-El usuario aceptó la limitación de Commit Status en el alcance autorizado. La revisión de permisos efectivos queda pendiente. El alcance de rendimiento medido se limita a Discovery y los runs selectivos anteriores. El dictamen corporativo sigue **PARCIAL**. Ver [validación final](../verification/REL-02A.14D.5-github-final-closure.md).
+El usuario aceptó la limitación de Commit Status en el alcance autorizado. El rendimiento medido abarca Discovery y los runs selectivos y de recuperación anteriores. La comparación global equivalente queda sin realizar.
+
+REL-02A.14D.5A cerró GH-VAL-03 con la confirmación del usuario sobre los permisos efectivos de solo lectura. El acceso autorizado **All repositories** cubre repositorios actuales y futuros. La selección de cinco repositorios monitorizados delimita el modo Monitored. La certificación corporativa queda **completa para uso Personal, con limitaciones documentadas**. Ver [validación final](../verification/REL-02A.14D.5-github-final-closure.md).

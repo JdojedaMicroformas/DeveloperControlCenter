@@ -8,13 +8,21 @@
 
 | ID | Escenario | Tipo | Evidencia esperada | Estado inicial |
 |---|---|---|---|---|
-| J-A01 | Recuperar conexión configurada desde Credential Manager y consultar `/myself` | Real autorizada | Conexión válida y nombre/identidad redactada; ningún token en logs o respuesta UI | Requiere credencial Jira autorizada |
-| J-A02 | Credencial inválida o revocada responde 401 | Simulada; real solo si ocurre naturalmente | Error claro, sin reintentos peligrosos ni exposición de header; caché conservada | Automatizable; real pendiente |
-| J-A03 | Usuario sin permiso para proyecto/issue responde 403 o alcance vacío | Simulada y real autorizada | Distinguir falta de permisos de datos inexistentes; no borrar asociaciones/caché | Automatizable; real depende de cuenta/dataset |
-| J-A04 | Consultar proyectos autorizados e issue permitida | Real autorizada | Clave/estado/proyecto comparados con UI Jira, evidencia redactada | Requiere credencial y dato autorizados |
-| J-A05 | Buscar varias páginas con `nextPageToken` | HTTP simulado; real si hay volumen suficiente | Todas las páginas sin duplicados, cursor final y orden consistente | Automatizable; real puede ser no aplicable |
-| J-A06 | Rate limit 429 y `Retry-After` | HTTP simulado; real solo si Jira lo devuelve | Espera acotada; estado RateLimited y caché legible | Automatizable; real no inducir límite |
-| J-A07 | Sin red/timeout después de una sincronización válida | HTTP simulado más reinicio SQLite | Datos previos disponibles offline y marcados desactualizados | Automatizable; real offline no requiere credencial activa |
+| J-A01 | Recuperar conexión configurada desde Credential Manager y consultar `/myself` | Real autorizada | Conexión válida y nombre/identidad redactada; ningún token en logs o respuesta UI | APROBADO REAL. DCC devolvió HTTP 200 y `Connected`, con identidad Jira presente y redactada. |
+| J-A02 | Credencial inválida o revocada responde 401 | Simulada; real solo si ocurre naturalmente | Error claro, sin reintentos peligrosos ni exposición de header; caché conservada | APROBADO AUTOMATIZADO. Un intento, `InvalidCredentials`, caché y vínculo local conservados. |
+| J-A03 | Usuario sin permiso para proyecto/issue responde 403 o alcance vacío | Simulada y real autorizada | Distinguir falta de permisos de datos inexistentes; no borrar asociaciones/caché | APROBADO AUTOMATIZADO. 403 en `/myself` y `/project/search`: un intento y `InsufficientPermissions`. Alcance vacío con HTTP 200: conexión `Connected`, reconciliación exitosa e incidencias previas stale. Ambas rutas conservan la caché y los vínculos locales. |
+| J-A04 | Consultar proyectos autorizados e issue permitida | Real autorizada | Clave/estado/proyecto comparados con UI Jira, evidencia redactada | Lectura real APROBADA. Incidencia y proyecto corroborados mediante DCC. El usuario reportó éxito tras la solicitud de cotejo manual. |
+| J-A05 | Buscar varias páginas con `nextPageToken` | HTTP simulado; real si hay volumen suficiente | Todas las páginas sin duplicados, cursor final y orden consistente | APROBADO AUTOMATIZADO para dos páginas, traslado del cursor y recuperación sin duplicados tras un fallo en la segunda página. Paginación real pendiente. |
+| J-A06 | Rate limit 429 y `Retry-After` | HTTP simulado; real solo si Jira lo devuelve | Espera acotada; estado RateLimited y caché legible | APROBADO AUTOMATIZADO. 429 transitorio recuperado. 429 persistente limitado a cuatro intentos, espera indicada respetada y próximo intento programado con el encabezado final. |
+| J-A07 | Sin red/timeout después de una sincronización válida | HTTP simulado más reinicio SQLite | Datos previos disponibles offline y marcados desactualizados | APROBADO AUTOMATIZADO. Fallo de red y timeout de `HttpClient` llevan a `Offline` y conservan la caché stale. El timeout programa el próximo intento a cinco minutos. Recuperación y reapertura de SQLite cubiertas. |
+
+### REL-02B — Regresión simulada de Jira
+
+23/23 pruebas focales en Release, ocho unitarias y quince de integración. Las pruebas ejecutan el cliente Jira con un transporte HTTP simulado a través de la API local sobre SQLite temporal. Con 401, 403, 429 persistente, 503 en la segunda página y timeout, se conservan la caché, los vínculos y las fechas de última sincronización exitosa y completa. El 503 permite persistir la primera página y conserva el contenido anterior de la segunda. El alcance vacío devuelve cero proyectos e incidencias, actualiza las fechas de reconciliación y conserva la caché anterior con incidencias stale. La recuperación conserva las identidades, refresca las incidencias y evita duplicados. Se verificó que la respuesta local de error omita el token sintético y el cuerpo remoto.
+
+### REL-02B — Lectura real en Jira Cloud
+
+El 8 de diciembre de 2026, hora de Ciudad de México, DCC Personal 0.1.6 validó la conexión con token de usuario con scopes, importó la incidencia autorizada y confirmó su proyecto. El usuario reportó éxito tras la solicitud de cotejo manual. Con conexiones externas bloqueadas durante la comprobación, el reinicio recuperó una sola incidencia con el mismo identificador. El puerto y el lock se liberaron, con integridad SQLite correcta y cero errores FK. **Certificación completada para el alcance Personal autorizado.** Ver [evidencia y alcance](../verification/REL-02B-jira-live-certification.md).
 
 ## GitHub App
 

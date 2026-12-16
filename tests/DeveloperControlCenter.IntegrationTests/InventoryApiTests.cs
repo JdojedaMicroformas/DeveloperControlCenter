@@ -96,6 +96,19 @@ public sealed class InventoryApiTests
 
         Assert.Equal(System.Net.HttpStatusCode.NoContent, response.StatusCode);
         Assert.Equal(repositoryPath, Assert.Single(opener.OpenedPaths));
+        Assert.Equal(RepositoryOpenTarget.Explorer, Assert.Single(opener.OpenedTargets));
+
+        var vscodeResponse = await client.PostAsync($"/api/repositories/{repositoryId}/open?target=vscode", null);
+        Assert.Equal(System.Net.HttpStatusCode.NoContent, vscodeResponse.StatusCode);
+        Assert.Equal(RepositoryOpenTarget.VsCode, opener.OpenedTargets[^1]);
+
+        var terminalResponse = await client.PostAsync($"/api/repositories/{repositoryId}/open?target=terminal", null);
+        Assert.Equal(System.Net.HttpStatusCode.NoContent, terminalResponse.StatusCode);
+        Assert.Equal(RepositoryOpenTarget.Terminal, opener.OpenedTargets[^1]);
+
+        var invalidResponse = await client.PostAsync($"/api/repositories/{repositoryId}/open?target=cmd", null);
+        Assert.Equal(System.Net.HttpStatusCode.BadRequest, invalidResponse.StatusCode);
+
         client.Dispose();
         factory.Dispose();
         Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
@@ -118,10 +131,15 @@ public sealed class InventoryApiTests
     private sealed class RecordingFolderOpener : IRepositoryFolderOpener
     {
         public List<string> OpenedPaths { get; } = [];
-        public Task OpenAsync(string path, CancellationToken cancellationToken)
+        public List<RepositoryOpenTarget> OpenedTargets { get; } = [];
+        public Task OpenAsync(string path, CancellationToken cancellationToken) =>
+            OpenAsync(path, RepositoryOpenTarget.Explorer, cancellationToken);
+
+        public Task OpenAsync(string path, RepositoryOpenTarget target, CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
             OpenedPaths.Add(path);
+            OpenedTargets.Add(target);
             return Task.CompletedTask;
         }
     }

@@ -1,1 +1,407 @@
-.work-page{max-width:1440px;margin:0 auto;padding:34px 42px 50px}.work-heading{display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:24px}.work-heading h1{font-size:32px;letter-spacing:-1px;margin:0}.work-layout{display:grid;grid-template-columns:minmax(280px,360px) minmax(0,1fr);gap:20px;align-items:start}.work-list-column,.session-detail{display:grid;gap:14px}.work-create,.session-detail,.session-card,.checkpoint-card{background:#fff;border:1px solid #e8e8ef;border-radius:14px;box-shadow:0 4px 16px #25233a08}.work-create{padding:18px;display:grid;gap:12px}.work-create h2,.session-detail h3{margin:0;font-size:17px}.work-create label,.checkpoint-form label{display:grid;gap:6px;font-size:12px;color:#5e5d6c;font-weight:600}.work-create input:not([type=checkbox]),.work-create select,.session-search input,.session-search select,.checkpoint-form input,.checkpoint-form textarea{border:1px solid #dedee7;border-radius:8px;padding:10px 11px;font:inherit;color:#25243a;background:white}.work-create fieldset{border:1px solid #e7e6ed;border-radius:9px;padding:10px;display:grid;gap:8px}.work-create legend{font-size:12px;color:#5e5d6c;font-weight:600}.repo-check{display:grid!important;grid-template-columns:auto 1fr;align-items:center}.repo-check small{grid-column:2;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#888}.session-search{display:flex;gap:8px}.session-search input{min-width:0;flex:1}.session-cards{display:grid;gap:8px}.session-card{width:100%;padding:14px;text-align:left;display:grid;gap:6px;cursor:pointer;color:#25243a}.session-card.selected{border-color:#6f5ce7;box-shadow:0 0 0 2px #6f5ce71c}.session-card small,.detail-title p{color:#777687;font-size:11px}.session-status{display:inline-flex;width:max-content;background:#f0eff6;color:#59576a;border-radius:100px;padding:4px 8px;font-size:10px;font-weight:700;text-transform:uppercase}.session-status.open{background:#e9f7ef;color:#328453}.session-status.blocked,.session-status.abandoned{background:#fff0e8;color:#b2652d}.session-status.done,.session-status.closed{background:#eeecff;color:#6654ce}.session-detail{padding:22px;min-height:450px}.detail-empty{align-self:center;text-align:center;color:#888}.detail-empty>span{font-size:34px}.detail-empty h2{color:#343345}.detail-title{display:flex;justify-content:space-between;gap:16px;border-bottom:1px solid #ecebf1;padding-bottom:17px}.detail-title h2{margin:8px 0 2px}.detail-title p{margin:0}.detail-actions{display:flex;gap:6px;align-items:center;flex-wrap:wrap}.detail-repos{display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:11px;color:#666}.detail-repos strong{color:#333;margin-right:5px}.detail-repos span{border-radius:6px;background:#f5f4f8;padding:6px}.checkpoint-list{display:grid;gap:10px}.checkpoint-card{padding:16px;box-shadow:none}.checkpoint-card header{display:grid;gap:4px}.checkpoint-card header span,.checkpoint-card small{font-size:10px;color:#827f93}.checkpoint-card header strong{font-size:15px}.checkpoint-card p,.checkpoint-card pre{font-size:12px;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere}.checkpoint-card pre{background:#faf9fc;border-radius:8px;padding:12px;font:12px/1.55 ui-monospace,Consolas,monospace}.checkpoint-card h4{font-size:12px;margin-bottom:4px}.checkpoint-form{border-top:1px solid #ecebf1;padding-top:18px;display:grid;gap:12px}.checkpoint-form h3{margin-bottom:2px}.work-error{padding:12px 14px;background:#fff0ee;color:#a94337;border-radius:8px;margin-bottom:12px}.work-page .empty-copy,.form-note{color:#858392;font-size:11px}.form-note{margin:0}@media(max-width:980px){.work-page{padding:24px}.work-layout{grid-template-columns:1fr}.session-detail{min-height:280px}}@media(max-width:600px){.work-page{padding:20px 14px}.work-heading,.detail-title{display:grid}.detail-actions{justify-content:flex-start}}
+/* Codex Work Sessions */
+
+.work-page {
+  color: var(--text-primary);
+}
+
+.work-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+  margin-bottom: 24px;
+}
+
+.work-heading h1 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: var(--text-2xl);
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  color: var(--text-primary);
+}
+
+.work-layout {
+  display: grid;
+  grid-template-columns: minmax(290px, 360px) minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+
+.work-list-column,
+.session-detail {
+  display: grid;
+  gap: 14px;
+}
+
+.work-create,
+.session-detail,
+.session-card,
+.checkpoint-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-xs);
+}
+
+.work-create {
+  padding: 18px 20px;
+  display: grid;
+  gap: 12px;
+}
+
+.work-create h2,
+.session-detail h3 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: var(--text-md);
+  font-weight: 650;
+  color: var(--text-primary);
+}
+
+.work-create label,
+.checkpoint-form label {
+  display: grid;
+  gap: 6px;
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+  font-weight: 600;
+}
+
+.work-create input:not([type='checkbox']),
+.work-create select,
+.session-search input,
+.session-search select,
+.checkpoint-form input,
+.checkpoint-form textarea {
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  padding: 9px 11px;
+  font-size: var(--text-sm);
+  color: var(--text-primary);
+  background: var(--bg-input);
+}
+
+.work-create input:focus,
+.work-create select:focus,
+.session-search input:focus,
+.session-search select:focus,
+.checkpoint-form input:focus,
+.checkpoint-form textarea:focus {
+  outline: none;
+  border-color: var(--border-focus);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.work-create fieldset,
+.work-modal-repos {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+  padding: 10px 12px;
+  display: grid;
+  gap: 8px;
+  max-height: 200px;
+  overflow-y: auto;
+}
+
+.work-create legend,
+.work-modal-repos legend {
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+  font-weight: 600;
+  padding: 0 4px;
+}
+
+.repo-check {
+  display: grid !important;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 2px 8px !important;
+  color: var(--text-primary) !important;
+  font-weight: 500 !important;
+}
+
+.repo-check input {
+  accent-color: var(--accent);
+}
+
+.repo-check small {
+  grid-column: 2;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.session-search {
+  display: flex;
+  gap: 8px;
+}
+
+.session-search input {
+  min-width: 0;
+  flex: 1;
+}
+
+.session-cards {
+  display: grid;
+  gap: 8px;
+}
+
+.session-card {
+  width: 100%;
+  padding: 14px 16px;
+  text-align: left;
+  display: grid;
+  gap: 5px;
+  cursor: pointer;
+  color: var(--text-primary);
+  transition: border-color var(--transition-fast), background-color var(--transition-fast);
+}
+
+.session-card:hover {
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+}
+
+.session-card.selected {
+  border-color: var(--accent);
+  background: var(--bg-active);
+}
+
+.session-card strong {
+  font-size: var(--text-base);
+  font-weight: 600;
+}
+
+.session-card small,
+.detail-title p {
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+}
+
+.session-status {
+  display: inline-flex;
+  width: max-content;
+  background: var(--bg-muted);
+  color: var(--text-secondary);
+  border-radius: var(--radius-pill);
+  padding: 3px 9px;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.session-status.open {
+  background: var(--success-soft);
+  color: var(--success-text);
+}
+
+.session-status.blocked,
+.session-status.abandoned {
+  background: var(--warning-soft);
+  color: var(--warning-text);
+}
+
+.session-status.done,
+.session-status.closed {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.session-detail {
+  padding: 22px 24px;
+  min-height: 460px;
+}
+
+.detail-empty {
+  align-self: center;
+  text-align: center;
+  color: var(--text-muted);
+  padding: 32px 16px;
+}
+
+.detail-empty > span {
+  font-size: 32px;
+}
+
+.detail-empty h2 {
+  color: var(--text-primary);
+  font-family: var(--font-display);
+  margin: 8px 0 6px;
+}
+
+.detail-title {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  border-bottom: 1px solid var(--border-subtle);
+  padding-bottom: 16px;
+}
+
+.detail-title h2 {
+  margin: 8px 0 4px;
+  font-family: var(--font-display);
+  font-size: var(--text-lg);
+}
+
+.detail-title p {
+  margin: 0;
+}
+
+.detail-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.detail-repos {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+}
+
+.detail-repos strong {
+  color: var(--text-primary);
+  margin-right: 4px;
+}
+
+.detail-repos span {
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+  padding: 4px 8px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+
+.checkpoint-list {
+  display: grid;
+  gap: 12px;
+}
+
+.checkpoint-card {
+  padding: 16px 18px;
+  box-shadow: none;
+  background: var(--bg-subtle);
+}
+
+.checkpoint-card header {
+  display: grid;
+  gap: 4px;
+}
+
+.checkpoint-card header span,
+.checkpoint-card small {
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+
+.checkpoint-card header strong {
+  font-size: var(--text-md);
+  color: var(--text-primary);
+}
+
+.checkpoint-card p,
+.checkpoint-card pre {
+  font-size: var(--text-sm);
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--text-secondary);
+}
+
+.checkpoint-card pre {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 12px 14px;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--text-primary);
+}
+
+.checkpoint-card h4 {
+  font-size: var(--text-xs);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+  margin: 12px 0 6px;
+}
+
+.checkpoint-form {
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 18px;
+  display: grid;
+  gap: 12px;
+}
+
+.checkpoint-form h3 {
+  margin-bottom: 2px;
+}
+
+.checkpoint-form-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.checkpoint-templates {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+
+.work-error {
+  padding: 12px 14px;
+  background: var(--danger-soft);
+  border: 1px solid var(--danger-border);
+  color: var(--danger-text);
+  border-radius: var(--radius-md);
+  margin-bottom: 14px;
+  font-size: var(--text-sm);
+}
+
+.work-page .empty-copy,
+.work-page .form-note {
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+}
+
+.work-page .form-note {
+  margin: 0;
+}
+
+@media (max-width: 980px) {
+  .work-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .session-detail {
+    min-height: 280px;
+  }
+}
+
+@media (max-width: 600px) {
+  .work-heading,
+  .detail-title {
+    display: grid;
+  }
+
+  .detail-actions {
+    justify-content: flex-start;
+  }
+}

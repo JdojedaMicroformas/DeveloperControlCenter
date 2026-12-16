@@ -20,7 +20,10 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
 
 export const inventoryApi = {
   projects: () => request<Project[]>('/api/projects'),
-  createProject: (name: string) => request<Project>('/api/projects', { method: 'POST', body: JSON.stringify({ name, description: null }) }),
+  createProject: (name: string, description: string | null = null) =>
+    request<Project>('/api/projects', { method: 'POST', body: JSON.stringify({ name, description }) }),
+  updateProject: (id: string, name: string, description: string | null) =>
+    request<void>(`/api/projects/${id}`, { method: 'PUT', body: JSON.stringify({ name, description }) }),
   roots: () => request<ScanRoot[]>('/api/scan-roots'),
   createRoot: (body: { path: string; maxDepth: number; maxDirectories: number; followLinks: boolean }) => request<ScanRoot>('/api/scan-roots', { method: 'POST', body: JSON.stringify(body) }),
   updateRoot: (id: string, body: { maxDepth: number; maxDirectories: number; followLinks: boolean }) => request<void>(`/api/scan-roots/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
@@ -31,7 +34,8 @@ export const inventoryApi = {
     return request<Repository[]>(`/api/repositories?${query}`)
   },
   assign: (id: string, projectId: string | null) => request<void>(`/api/repositories/${id}/project`, { method: 'PUT', body: JSON.stringify({ projectId }) }),
-  open: (id: string) => request<void>(`/api/repositories/${id}/open`, { method: 'POST' }),
+  open: (id: string, target: 'explorer' | 'vscode' | 'terminal' = 'explorer') =>
+    request<void>(`/api/repositories/${id}/open?target=${encodeURIComponent(target)}`, { method: 'POST' }),
   startScan: (rootId: string) => request<ScanJob>(`/api/scan-roots/${rootId}/scans`, { method: 'POST' }),
   scan: (id: string) => request<ScanJob>(`/api/scans/${id}`),
   cancelScan: (id: string) => request<{ status: string }>(`/api/scans/${id}`, { method: 'DELETE' }),

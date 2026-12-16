@@ -5,16 +5,23 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private readonly NotifyIcon _trayIcon;
     private readonly System.Windows.Forms.Timer? _autoExitTimer;
 
-    public TrayApplicationContext(TimeSpan? autoExitAfter = null)
+    public TrayApplicationContext(Func<string?> readLanguage, TimeSpan? autoExitAfter = null)
     {
         var menu = new ContextMenuStrip();
-        var open = new ToolStripMenuItem("Open Developer Control Center");
+        var open = new ToolStripMenuItem();
         open.Click += (_, _) => LauncherRuntime.OpenBrowser();
-        var exit = new ToolStripMenuItem("Exit");
+        var exit = new ToolStripMenuItem();
         exit.Click += (_, _) => ExitThread();
         menu.Items.Add(open);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(exit);
+        void ApplyLanguage()
+        {
+            var language = readLanguage() ?? System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName;
+            (open.Text, exit.Text) = LabelsFor(language);
+        }
+        ApplyLanguage();
+        menu.Opening += (_, _) => ApplyLanguage();
 
         _trayIcon = new NotifyIcon
         {
@@ -32,6 +39,10 @@ internal sealed class TrayApplicationContext : ApplicationContext
             _autoExitTimer.Start();
         }
     }
+
+    internal static (string Open, string Exit) LabelsFor(string language) => language == "es"
+        ? ("Abrir Developer Control Center", "Salir")
+        : ("Open Developer Control Center", "Exit");
 
     protected override void ExitThreadCore()
     {

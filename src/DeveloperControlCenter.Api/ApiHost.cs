@@ -57,6 +57,7 @@ public static class ApiHost
         builder.Logging.AddConsole();
         builder.Services.AddSingleton(runtime);
         builder.Services.AddSingleton<HostReadiness>();
+        builder.Services.AddSingleton<UiLanguagePreference>();
         builder.Services.ConfigureHttpJsonOptions(options => options.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
         builder.Services.AddOpenApi();
         builder.Services.AddSingleton(services =>
@@ -145,6 +146,18 @@ public static class ApiHost
         app.MapGet("/health", () => Results.Ok(new { status = "Healthy" }))
             .WithName("Health")
             .WithTags("Health");
+        app.MapGet("/api/preferences/language", (UiLanguagePreference preference, HttpResponse response) =>
+        {
+            SetNoStore(response);
+            return Results.Ok(new UiLanguageInput(preference.Language));
+        }).WithName("GetUiLanguage").WithTags("Preferences");
+        app.MapPut("/api/preferences/language", (UiLanguageInput input, UiLanguagePreference preference) =>
+            !UiLanguagePreference.IsSupported(input.Language)
+                ? Results.BadRequest()
+                : preference.TrySave(input.Language!)
+                    ? Results.NoContent()
+                    : Results.StatusCode(StatusCodes.Status503ServiceUnavailable))
+            .WithName("SetUiLanguage").WithTags("Preferences");
         app.MapInventoryEndpoints();
         app.MapWorkSessionEndpoints();
         app.MapJiraEndpoints();
@@ -220,3 +233,5 @@ public static class ApiHost
         response.Headers.Expires = "0";
     }
 }
+
+internal sealed record UiLanguageInput(string? Language);

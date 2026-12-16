@@ -126,14 +126,25 @@ public static class InventoryEndpoints
             await database.SaveChangesAsync(token);
             return Results.NoContent();
         });
-        repositories.MapPost("/{id:guid}/open", async (Guid id, ControlCenterDbContext database, IRepositoryFolderOpener opener, CancellationToken token) =>
+        repositories.MapPost("/{id:guid}/open", async (Guid id, string? target, ControlCenterDbContext database, IRepositoryFolderOpener opener, CancellationToken token) =>
         {
+            if (!TryParseOpenTarget(target, out var openTarget))
+                return Results.BadRequest(new { message = "Destino no soportado. Usa explorer, vscode o terminal." });
+
             var repository = await database.Repositories.AsNoTracking().SingleOrDefaultAsync(item => item.Id == id, token);
             if (repository is null) return Results.NotFound();
             if (!repository.IsAccessible || !Directory.Exists(repository.Path)) return Results.Conflict(new { message = "La carpeta del repositorio no está disponible." });
             var rootsForRepository = await database.ScanRoots.AsNoTracking().ToListAsync(token);
-            if (!rootsForRepository.Any(root => root.IsAccessible && Directory.Exists(root.Path) && IsAuthorizedPath(root.Path, repository.Path))) return Results.StatusCode(StatusCodes.Status403Forbidden);
-            await opener.OpenAsync(repository.Path, token);
+            if (!rootsForRepository.Any(root => root.IsAccessible && Directory.Exists(root.Path) && IsAuthorizedPath(root.Path, repository.Path)))
+                return Results.Json(new { message = "La carpeta del repositorio no pertenece a ninguna carpeta de escaneo autorizada. Agrégala en Carpetas de escaneo para poder abrirla." }, statusCode: StatusCodes.Status403Forbidden);
+            try
+            {
+                await opener.OpenAsync(repository.Path, openTarget, token);
+            }
+            catch (InvalidOperationException ex)
+            {
+                return Results.Conflict(new { message = ex.Message });
+            }
             return Results.NoContent();
         });
 
@@ -141,6 +152,27 @@ public static class InventoryEndpoints
         scans.MapGet("/{id:guid}", (Guid id, RepositoryScanCoordinator coordinator) => coordinator.Get(id) is { } scan ? Results.Ok(scan) : Results.NotFound());
         scans.MapDelete("/{id:guid}", (Guid id, RepositoryScanCoordinator coordinator) => coordinator.Cancel(id) ? Results.Accepted(value: new { status = "cancel-requested" }) : Results.Conflict(new { message = "El escaneo no existe o ya terminó." }));
         return routes;
+    }
+
+    private static bool TryParseOpenTarget(string? rawTarget, out RepositoryOpenTarget target)
+    {
+        if (string.IsNullOrWhiteSpace(rawTarget) || rawTarget.Equals("explorer", StringComparison.OrdinalIgnoreCase))
+        {
+            target = RepositoryOpenTarget.Explorer;
+            return true;
+        }
+        if (rawTarget.Equals("vscode", StringComparison.OrdinalIgnoreCase))
+        {
+            target = RepositoryOpenTarget.VsCode;
+            return true;
+        }
+        if (rawTarget.Equals("terminal", StringComparison.OrdinalIgnoreCase))
+        {
+            target = RepositoryOpenTarget.Terminal;
+            return true;
+        }
+        target = default;
+        return false;
     }
 
     private static RepositoryResponse ToResponse(Repository repository) => new(

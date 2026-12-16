@@ -10,10 +10,27 @@ export type RolloutEnvironment = { id: string; name: string; code: string; isAct
 export type RolloutComponent = { id: string; componentName: string; sourceCommitSha?: string | null; artifactVersion?: string | null }
 export type RolloutRelease = { id: string; name: string; status: string; components: RolloutComponent[] }
 export type RolloutPolicy = { id: string; releaseId: string; environmentId: string; environmentName: string; targetAtUtc: string; gracePeriodMinutes: number; requiredReleaseComponentIds: string[]; compareAgainstEnvironmentId?: string | null; compareAgainstEnvironmentName?: string | null; requireArtifactEquality: boolean; isActive: boolean; notes?: string | null }
+export type LocalRepositorySignal = {
+  id: string
+  projectId?: string | null
+  projectName?: string | null
+  path: string
+  remoteUrl?: string | null
+  remotes?: { name: string; url: string }[]
+  currentBranch?: string | null
+  lastCommitSha?: string | null
+  lastCommitMessage?: string | null
+  status: string
+  isAccessible: boolean
+  technologies?: string[]
+}
 export type ProjectDashboard = { projectId: string; projectName: string; asOfUtc: string; coverage: Coverage[]; sections: { code: string; title: string; itemCount: number; alertCount: number; hasData: boolean; emptyState?: string | null; latestUpdatedAtUtc?: string | null }[]; activeAlerts: AlertItem[]; latestEvaluation?: { status: string; isFullReconciliation: boolean; startedAtUtc: string; completedAtUtc?: string | null; triggeredCount: number; clearedCount: number; unknownCount: number; notApplicableCount: number; safeError?: string | null } | null }
 async function request<T>(path: string, init?: RequestInit): Promise<T> { const response = await fetch(`${api}${path}`, { ...init, headers: { 'Content-Type': 'application/json', ...init?.headers } }); if (!response.ok) { const body = await response.json().catch(() => null) as { message?: string } | null; throw new Error(body?.message ?? `Request failed (${response.status})`) } return response.status === 204 ? undefined as T : response.json() as Promise<T> }
 export const alertsApi = {
   summaries: () => request<Summary[]>('/dashboard/projects'),
+  repositories: () => request<LocalRepositorySignal[]>('/repositories'),
+  openRepository: (id: string, target: 'explorer' | 'vscode' | 'terminal' = 'explorer') =>
+    request<void>(`/repositories/${id}/open?target=${encodeURIComponent(target)}`, { method: 'POST' }),
   dashboard: (id: string) => request<ProjectDashboard>(`/dashboard/projects/${id}`),
   list: (state = '', page = 1) => request<AlertPage>(`/alerts?page=${page}&pageSize=50${state ? `&state=${state}` : ''}`),
   detail: (id: string) => request<AlertItem>(`/alerts/${id}`),

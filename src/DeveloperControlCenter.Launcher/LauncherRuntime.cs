@@ -27,6 +27,7 @@ internal sealed class LauncherRuntime
     public bool HostReady => _host?.Services.GetService<HostReadiness>()?.IsReady ?? false;
     public bool DatabaseLockHeld => _host?.Services.GetService<HostReadiness>()?.DatabaseLockHeld ?? false;
     internal IServiceProvider? Services => _host?.Services;
+    internal string? UiLanguage => Services?.GetRequiredService<UiLanguagePreference>().Language;
     public IReadOnlyCollection<string> ListenerAddresses =>
         _host?.Services.GetService<IServer>()?.Features.Get<IServerAddressesFeature>()?.Addresses.ToArray() ?? [];
 

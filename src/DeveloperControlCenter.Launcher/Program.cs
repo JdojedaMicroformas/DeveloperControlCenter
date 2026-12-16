@@ -51,7 +51,7 @@ internal static class Program
             }
 
             runtime.SetStartupStage(smokeMode ? "smoke-tray-ui" : "tray-ui");
-            System.Windows.Forms.Application.Run(new TrayApplicationContext(smokeMode ? TimeSpan.FromSeconds(30) : null));
+            System.Windows.Forms.Application.Run(new TrayApplicationContext(() => runtime.UiLanguage, smokeMode ? TimeSpan.FromSeconds(30) : null));
             if (smokeMode)
             {
                 runtime.SetStartupStage("smoke-complete");

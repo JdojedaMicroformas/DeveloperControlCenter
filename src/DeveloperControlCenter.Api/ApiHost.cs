@@ -88,6 +88,7 @@ public static class ApiHost
         builder.Services.AddHostedService<DatabaseMigrationHostedService>();
         builder.Services.AddSingleton<IRepositoryDiscovery, RepositoryDiscoveryService>();
         builder.Services.AddSingleton<RepositoryScanCoordinator>();
+        builder.Services.AddHostedService<InventoryAutoScanScheduler>();
         builder.Services.AddSingleton<IRepositoryFolderOpener, LocalRepositoryFolderOpener>();
         builder.Services.AddSingleton(TimeProvider.System);
         builder.Services.AddSingleton<IGitHubHttpClientFactory, DefaultGitHubHttpClientFactory>();

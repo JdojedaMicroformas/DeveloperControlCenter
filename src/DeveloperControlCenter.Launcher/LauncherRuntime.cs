@@ -1,8 +1,12 @@
 using System.Diagnostics;
 using DeveloperControlCenter.Api;
+using DeveloperControlCenter.Application.Alerts;
+using DeveloperControlCenter.Domain;
+using DeveloperControlCenter.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 
@@ -101,11 +105,52 @@ internal sealed class LauncherRuntime
         if (shutdownFailure is not null) throw new InvalidOperationException("A local runtime component failed to stop cleanly.", shutdownFailure);
     }
 
-    public static void OpenBrowser()
+    public async Task<TrayHealthSnapshot?> GetTrayHealthSnapshotAsync(CancellationToken cancellationToken)
+    {
+        if (_host is null || !HostReady) return null;
+
+        try
+        {
+            var alerts = _host.Services.GetRequiredService<IAlertApplicationService>();
+            var activePage = await alerts.GetAlertsAsync(
+                new AlertFilter(null, AlertState.Active, null, null, null, null, null, 1, 100),
+                cancellationToken);
+            var unsuppressed = activePage.Items.Where(item => !item.IsSuppressed).ToArray();
+            var critical = unsuppressed.Where(item => item.Severity == AlertSeverity.Critical).ToArray();
+
+            var dbFactory = _host.Services.GetRequiredService<IDbContextFactory<ControlCenterDbContext>>();
+            await using var database = await dbFactory.CreateDbContextAsync(cancellationToken);
+            var dirtyRepositories = await database.Repositories.AsNoTracking()
+                .CountAsync(repo => repo.IsAccessible && repo.Status == RepositoryStatus.Dirty, cancellationToken);
+
+            var activeCount = Math.Max(unsuppressed.Length, activePage.TotalCount - (activePage.Items.Count - unsuppressed.Length));
+            return new TrayHealthSnapshot(
+                ActiveAlerts: Math.Max(0, activeCount),
+                CriticalAlerts: critical.Length,
+                DirtyRepositories: dirtyRepositories,
+                CriticalAlertIds: critical.Select(item => item.Id).ToArray(),
+                LatestCriticalTitle: critical.OrderByDescending(item => item.LastDetectedAtUtc).FirstOrDefault()?.Title);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    public static void OpenBrowser() => OpenBrowser(null);
+
+    public static void OpenBrowser(string? hashFragment)
     {
         try
         {
-            Process.Start(new ProcessStartInfo(LauncherIdentity.LocalUrl) { UseShellExecute = true });
+            var url = string.IsNullOrWhiteSpace(hashFragment)
+                ? LauncherIdentity.LocalUrl
+                : $"{LauncherIdentity.LocalUrl}#{hashFragment.TrimStart('#')}";
+            Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
         }
         catch
         {

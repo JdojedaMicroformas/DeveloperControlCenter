@@ -5,7 +5,7 @@ namespace DeveloperControlCenter.Launcher;
 internal static class Program
 {
     [STAThread]
-    private static int Main()
+    private static int Main(string[] args)
     {
         ApplicationConfiguration.Initialize();
         if (!OperatingSystem.IsWindows()) return 2;
@@ -36,6 +36,7 @@ internal static class Program
         var runtime = new LauncherRuntime();
         string? startupError = null;
         var smokeMode = string.Equals(Environment.GetEnvironmentVariable("DCC_LAUNCHER_SMOKE_TEST"), "1", StringComparison.Ordinal);
+        var startInTray = args.Any(arg => string.Equals(arg, WindowsStartupRegistration.TrayArgument, StringComparison.OrdinalIgnoreCase));
         StartupDiagnosticLog.Record("start-requested", runtime.StartupStage, GetComponent(runtime.StartupStage), runtime);
         try
         {
@@ -44,14 +45,18 @@ internal static class Program
             {
                 StartupDiagnosticLog.Record("smoke-host-ready", runtime.StartupStage, GetComponent(runtime.StartupStage), runtime);
             }
-            else
+            else if (!startInTray)
             {
                 runtime.SetStartupStage("open-browser");
                 LauncherRuntime.OpenBrowser();
             }
 
             runtime.SetStartupStage(smokeMode ? "smoke-tray-ui" : "tray-ui");
-            System.Windows.Forms.Application.Run(new TrayApplicationContext(() => runtime.UiLanguage, smokeMode ? TimeSpan.FromSeconds(30) : null));
+            System.Windows.Forms.Application.Run(new TrayApplicationContext(
+                () => runtime.UiLanguage,
+                smokeMode ? TimeSpan.FromSeconds(30) : null,
+                launcherPath,
+                smokeMode ? null : runtime.GetTrayHealthSnapshotAsync));
             if (smokeMode)
             {
                 runtime.SetStartupStage("smoke-complete");

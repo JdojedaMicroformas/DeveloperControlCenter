@@ -21,6 +21,23 @@ public sealed class RepositoryScanCoordinator(IServiceScopeFactory scopeFactory,
         return state.Snapshot;
     }
 
+    public async Task<ScanJob> ScanRootAsync(Guid rootId, CancellationToken cancellationToken)
+    {
+        var id = Guid.NewGuid();
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var state = new JobState(id, rootId, linked);
+        _jobs[id] = state;
+        try
+        {
+            await RunAsync(state);
+            return state.Snapshot;
+        }
+        finally
+        {
+            _jobs.TryRemove(id, out _);
+        }
+    }
+
     public ScanJob? Get(Guid id) => _jobs.TryGetValue(id, out var state) ? state.Snapshot : null;
 
     public bool Cancel(Guid id)
